@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Athens Eats List</title>
+<meta name="description" content="Your saved Athens food places, from reels, map pins and articles.">
+<meta name="theme-color" content="#2f6b3a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<style>
+/* Layout: header + Athens dot-map and filters on the left, place cards on the right; inbox of links to identify below */
+:root{
+  --bg:#f5f6f1; --surface:#ffffff; --ink:#1d2419; --muted:#5f6a58; --line:#dde2d4;
+  --accent:#2f6b3a; --accent-soft:#e3eedf; --pin:#c06a15; --pin-soft:#fbeedd; --dim:#b9c1b0; --danger:#b3261e;
+  --display:"Bricolage Grotesque",ui-sans-serif,system-ui,sans-serif;
+  --body:"Inter",ui-sans-serif,system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#141812; --surface:#1c211a; --ink:#e7ecdf; --muted:#9ba792; --line:#2f362b;
+  --accent:#8fcf8f; --accent-soft:#25331f; --pin:#f0a35a; --pin-soft:#3a2a18; --dim:#4a5444; --danger:#f2867e; color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-top:calc(env(safe-area-inset-top,0px) + 24px);padding-bottom:calc(env(safe-area-inset-bottom,0px) + 48px)}
+.wrap{max-width:1180px;margin:0 auto;display:grid;gap:28px}
+header{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
+header h1{font:800 clamp(2rem,5vw,3.2rem)/1 var(--display);letter-spacing:-.02em;margin:0;text-wrap:balance}
+header h1 span{color:var(--accent)}
+header p{color:var(--muted);margin:.5rem 0 0;max-width:62ch}
+.stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;font:500 13px var(--mono);color:var(--muted)}
+.stats b{color:var(--ink);font-weight:500}
+.acct{display:flex;gap:10px;align-items:center;font-size:13px;color:var(--muted)}
+.acct img{width:28px;height:28px;border-radius:50%}
+button{font:inherit;cursor:pointer}
+.btn{font:600 14px var(--body);border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:8px 14px;border-radius:8px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.btn.danger{color:var(--danger);border-color:var(--danger);background:transparent}
+.btn.sm{padding:4px 10px;font-size:12.5px}
+.main{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:28px;align-items:start}
+@media (max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
+aside{position:sticky;top:calc(env(safe-area-inset-top,0px) + 12px);display:grid;gap:16px}
+@media (max-width:860px){aside{position:static}}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px}
+.label{font:600 11px var(--body);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}
+svg{display:block;width:100%;height:auto}
+.map text{font:500 9.5px var(--body);fill:var(--muted)}
+.map .dot{cursor:pointer}
+.map .dot:hover,.map .dot.on{stroke:var(--ink);stroke-width:1.5}
+.map .sea{fill:var(--accent-soft)}
+input,select,textarea{width:100%;font:15px var(--body);padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}
+textarea{resize:vertical;min-height:64px}
+input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:500 13px var(--body);border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:5px 11px;border-radius:999px}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip small{opacity:.6;margin-left:4px;font-family:var(--mono)}
+.list{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.card.done{opacity:.6}
+.card .top{display:flex;justify-content:space-between;gap:8px;align-items:start}
+.card h3{font:700 1.2rem/1.15 var(--display);margin:0;overflow-wrap:anywhere}
+.card h3 a{color:inherit;text-decoration:none}
+.card h3 a:hover{color:var(--accent);text-decoration:underline}
+.gr{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.tag{font:600 11px var(--body);letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:5px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+.tag.lead{background:var(--pin-soft);color:var(--pin)}
+.addr{font:13px var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.addr b{color:var(--ink);font-weight:500}
+.dish{font-size:14px;overflow-wrap:anywhere}
+.foot{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:auto;padding-top:8px;border-top:1px dashed var(--line);font-size:13px}
+.foot a{color:var(--accent);font-weight:600;text-decoration:none}
+.foot a:hover{text-decoration:underline}
+.foot .sp{margin-left:auto;display:flex;gap:6px}
+.ghost{font:500 12px var(--body);border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:6px;padding:3px 8px}
+.ghost[aria-pressed="true"]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.empty{color:var(--muted);padding:20px 0}
+section h2{font:700 1.5rem var(--display);margin:0 0 4px}
+section > p{color:var(--muted);margin:0 0 14px;max-width:70ch}
+.addlink{display:flex;gap:8px;margin-bottom:12px;max-width:640px}
+.inbox{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+.inbox .it{display:flex;gap:8px;align-items:center;background:var(--surface);border:1px dashed var(--dim);border-radius:8px;padding:8px 10px;font-size:13px;min-width:0}
+.inbox .src{font:600 10px var(--mono);text-transform:uppercase;color:var(--pin);background:var(--pin-soft);padding:2px 6px;border-radius:4px}
+.inbox a.id{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);flex:1;min-width:0}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);padding:0;width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 32px)}
+dialog::backdrop{background:rgb(0 0 0 / .45)}
+dialog form{padding:20px;display:grid;gap:12px}
+dialog h2{font:700 1.4rem var(--display);margin:0}
+.row{display:grid;gap:12px;grid-template-columns:1fr 1fr}
+@media (max-width:520px){.row{grid-template-columns:1fr}}
+.f{display:grid;gap:4px;min-width:0}
+.f span{font:600 12px var(--body);color:var(--muted)}
+.check{display:flex;gap:8px;align-items:center;font-size:14px}
+.check input{width:auto}
+.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
+.actions .left{margin-right:auto}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 20px);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:14px;z-index:20}
+.gate{max-width:440px;margin:10vh auto;display:grid;gap:14px;text-align:left}
+.gate h1{font:800 2.6rem/1 var(--display);margin:0}
+.gate h1 span{color:var(--accent)}
+.gate p{color:var(--muted);margin:0}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="gate" id="gate" hidden>
+  <h1>Athens <span>Eats</span></h1>
+  <p>Sign in to keep your list synced across your phone and computer.</p>
+  <button class="btn primary" id="signIn">Sign in with Google</button>
+  <button class="btn" id="localMode">Use on this device only</button>
+  <p class="gr" id="gateMsg"></p>
+</div>
+
+<div class="wrap" id="app" hidden>
+  <header>
+    <div>
+      <h1>Athens <span>Eats</span> List</h1>
+      <p>Places from your saved reels, map pins and food articles. Filter, tap a dot on the map, mark what you've tried.</p>
+      <div class="stats" id="stats"></div>
+    </div>
+    <div style="display:grid;gap:10px;justify-items:end">
+      <button class="btn primary" id="addBtn">+ Add place</button>
+      <div class="acct" id="acct"></div>
+    </div>
+  </header>
+
+  <div class="main">
+    <aside>
+      <div class="panel">
+        <p class="label">Where they are</p>
+        <svg class="map" id="map" viewBox="0 0 340 260" role="img" aria-label="Approximate map of Athens neighbourhoods with saved places"></svg>
+      </div>
+      <input type="search" id="q" placeholder="Search name, dish, street…" aria-label="Search places">
+      <div><p class="label">Show</p><div class="chips" id="seen"></div></div>
+      <div><p class="label">Type</p><div class="chips" id="cats"></div></div>
+      <div><p class="label">Neighbourhood</p><div class="chips" id="areas"></div></div>
+    </aside>
+    <div class="list" id="list"></div>
+  </div>
+
+  <section>
+    <h2>Still to identify</h2>
+    <p>Paste a reel or link you want to check later. When you know the place, tap Identify to turn it into a card that keeps the link.</p>
+    <form class="addlink" id="linkForm">
+      <input id="linkIn" type="url" placeholder="https://www.instagram.com/reel/…" aria-label="Link to identify later" required>
+      <button class="btn">Save link</button>
+    </form>
+    <div class="inbox" id="inbox"></div>
+  </section>
+</div>
+
+<dialog id="dlg">
+  <form id="pf" method="dialog">
+    <h2 id="dlgTitle">Add place</h2>
+    <div class="row">
+      <label class="f"><span>Name *</span><input id="f_n" required></label>
+      <label class="f"><span>Other spelling / handle</span><input id="f_l" placeholder="e.g. Latin name or @handle"></label>
+    </div>
+    <div class="row">
+      <label class="f"><span>Type</span><input id="f_cat" list="catList" placeholder="e.g. Meze & taverna"></label>
+      <label class="f"><span>Neighbourhood</span><input id="f_area" list="areaList" placeholder="e.g. Koukaki"></label>
+    </div>
+    <label class="f"><span>Address</span><input id="f_addr" placeholder="Street, number · phone"></label>
+    <label class="f"><span>What to order</span><input id="f_dish"></label>
+    <label class="f"><span>Notes</span><textarea id="f_note"></textarea></label>
+    <div class="row">
+      <label class="f"><span>Source link (reel, article…)</span><input id="f_url" type="url"></label>
+      <label class="f"><span>Google Maps link (optional)</span><input id="f_maps" type="url"></label>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="f_lead"> Details still to confirm</label>
+      <label class="check"><input type="checkbox" id="f_been"> Been there</label>
+    </div>
+    <div class="actions">
+      <span class="left" id="delWrap"></span>
+      <button class="btn" type="button" id="cancel">Cancel</button>
+      <button class="btn primary" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+<datalist id="catList"></datalist>
+<datalist id="areaList"></datalist>
+
+<script>
+"use strict";
+/* ---------- Config ---------- */
+// Same Firebase project as SplitMate. Data lives in eats/{email}/places — see SETUP.md for the rules block.
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAixEeEWpqUQvDitqRD_jQp9UhSn0rGJuI",
+  authDomain: "splitmate-41165.firebaseapp.com",
+  projectId: "splitmate-41165",
+  storageBucket: "splitmate-41165.firebasestorage.app",
+  messagingSenderId: "647819317682",
+  appId: "1:647819317682:web:6f79cf1a2bd56e35fd14ab"
+};
+const LOCAL_KEY="athenseats-places", MODE_KEY="athenseats-mode";
+
+/* Approximate centre of each neighbourhood, for the dot map. Unknown areas still work, they just aren't drawn. */
+const AREAS={
+  "Ambelokipi":[37.9875,23.7575],"Kypseli":[38.0035,23.7395],"Pedion Areos":[37.9935,23.7335],"Exarchia":[37.9865,23.7345],
+  "Syntagma":[37.9755,23.7345],"Centre":[37.9800,23.7255],"Psyrri":[37.9785,23.7235],"Monastiraki":[37.9760,23.7255],
+  "Plaka":[37.9725,23.7300],"Kolonaki":[37.9790,23.7430],"Pangrati":[37.9680,23.7480],"Koukaki":[37.9645,23.7225],
+  "Petralona":[37.9690,23.7105],"Thiseio":[37.9760,23.7180],"Gazi":[37.9785,23.7120],"Metaxourgeio":[37.9850,23.7200],
+  "Neos Kosmos":[37.9580,23.7280],"Ilisia":[37.9790,23.7580],"Goudi":[37.9840,23.7690],"Zografou":[37.9760,23.7740],
+  "Kaisariani":[37.9660,23.7640],"Vyronas":[37.9580,23.7530],"Polygono":[38.0020,23.7500],"Gyzi":[37.9930,23.7450],
+  "Patisia":[38.0150,23.7330],"Nea Smyrni":[37.9450,23.7140],"Dafni":[37.9480,23.7370],"Agios Dimitrios":[37.9340,23.7290],
+  "Kallithea":[37.9550,23.7020],"Piraeus":[37.9420,23.6460],"Rentis":[37.9630,23.6690],"Peristeri":[38.0130,23.6910],
+  "Nea Ionia":[38.0370,23.7550],"Marousi":[38.0500,23.8050],"Halandri":[38.0300,23.7950],"Holargos":[38.0040,23.7970],
+  "Agia Paraskevi":[38.0110,23.8200],"Kifisia":[38.0740,23.8110],"Palaio Faliro":[37.9280,23.7000],"Glyfada":[37.8650,23.7550]
+};
+const CATS=["Meze & taverna","Grill & meat","Burgers","Seafood","Asian","Middle Eastern","European","Soup & takeaway","Brunch & café","Sweets"];
+
+const AV="https://www.athensvoice.gr/life/geusi/resto/996272/10-dieuthunseis-gia-ahnistes-soupitses-pou-zestainoun-soma-kai-psuhi/";
+const IG=id=>"https://www.instagram.com/reel/"+id+"/";
+const SEED=[
+ {n:"Ντελόγο",l:"Delogo",cat:"Meze & taverna",area:"Ambelokipi",addr:"Σινώπης 5, 115 27 · 211 406 8617",dish:"Meze and tsipouro",note:"Meze / tsipouradiko.",url:"https://maps.app.goo.gl/58fSn1KDtJ9SPbKv7",maps:"https://maps.app.goo.gl/58fSn1KDtJ9SPbKv7"},
+ {n:"Αφού",l:"Afou · @afou.kypseli",cat:"Meze & taverna",area:"Kypseli",addr:"Λέλας Καραγιάννη 75",dish:"Κεφτέδες μακάλο, fried trachanas, kavourmas",note:"New, relaxed Northern Greek meze bar. No reservations, affordable.",url:"https://www.athinorama.gr/restaurants/3080938/sto-olokainourgio-afou-stin-kupseli-pio-xalara-kai-boreioelladitika-den-ginetai/"},
+ {n:"Gastros",l:"Gastrōs Athens",cat:"Grill & meat",area:"Peristeri",addr:"Εμιλίου Βεάκη 56, 121 34",dish:"Φιλέτο προβατίνας on charcoal, rooster pastitsada, black angus ribs",note:"Modern taverna for meat lovers. Opens 18:00 weekdays, from midday at weekends.",url:"https://www.facebook.com/share/r/1AyKvJtLZK/"},
+ {n:"Με Ούζο και Λακέρδα",l:"@ouzokailakerda",cat:"Meze & taverna",area:"",addr:"",dish:"Παστή λακέρδα with Plomari ouzo, γκιουζλεμέδες",note:"Lesvos meze place, huge portions. Fish, oil, honey and cheese come from the island.",url:"https://www.instagram.com/ouzokailakerda/",lead:true},
+ {n:"Ταβέρνα του Αορίτη",l:"Taverna tou Aoriti",cat:"Meze & taverna",area:"Ilisia",addr:"Μαιάνδρου 15",dish:"",note:"Same address as Βλάσσης. Reel link is a guess, check it.",url:IG("DU0sqNUiPnN")},
+ {n:"Διονυσάκης",l:"Dionysakis",cat:"Meze & taverna",area:"Dafni",addr:"Εθν. Αντιστάσεως 50",dish:"",note:"",url:IG("DUF1OLviLxd")},
+ {n:"Αξώτης",l:"Axotis",cat:"Meze & taverna",area:"Polygono",addr:"Παπαρσένη 15",dish:"",note:"",url:IG("DfXbj09IkjY")},
+ {n:"Βραστό",l:"To Vrasto",cat:"Meze & taverna",area:"Halandri",addr:"Ρόδων 3, Πολύδροσο · 210 681 3776",dish:"Κρεατόσουπα beef soup, made for 50+ years",note:"Long-running institution.",url:AV},
+ {n:"Βλάσσης",l:"Vlassis",cat:"Meze & taverna",area:"Ilisia",addr:"Μαιάνδρου 15 · 210 725 6335",dish:"Carrot soup with orange & ginger",note:"Home-style taverna, menu changes daily.",url:AV},
+ {n:"Η Ήπειρος",l:"I Ipiros",cat:"Meze & taverna",area:"Centre",addr:"Φιλοποίμενος 4, Βαρβάκειος · 210 324 0773",dish:"Πατσάς, magiritsa, giouvarlakia",note:"Historic oinomageireio inside the central market, open late.",url:AV},
+ {n:"Polpo",l:"",cat:"Seafood",area:"Rentis",addr:"Τζων Κέννεντυ 6, Λαχαναγορά · 210 710 4578",dish:"Ψαρόσουπα with fish of the day",note:"Market workers queue for it daily.",url:AV},
+ {n:"Kuchisabishii Sakaba",l:"",cat:"Asian",area:"Koukaki",addr:"Φαλήρου 36 · 211 006 4220",dish:"Ramen: miso, pork & butter, salmon",note:"Japanese izakaya.",url:AV},
+ {n:"Tuk Tuk",l:"",cat:"Asian",area:"Koukaki",addr:"Βείκου 40 · 211 405 1947",dish:"Tom Kha Gai in a clay pot",note:"Thai street food.",url:AV},
+ {n:"Hanoi",l:"Vietnamese Cuisine",cat:"Asian",area:"Syntagma",addr:"Πετράκη 12 · 2130 451 379",dish:"Pho, beef or chicken, vegan option",note:"",url:AV},
+ {n:"Feyrouz",l:"",cat:"Middle Eastern",area:"Psyrri",addr:"Καρόρη 23 & Αγάθωνος 1 · 2130 318 060",dish:"Mahlouta red lentil & fennel soup",note:"Small family spot, Greek + Levantine.",url:AV},
+ {n:"Chez Lucien",l:"",cat:"European",area:"Petralona",addr:"Τρώων 32 · 210 341 0590",dish:"French onion soup gratinée",note:"Parisian-style bistro.",url:AV},
+ {n:"Σούπα Μου Πες",l:"Soupa Mou Pes",cat:"Soup & takeaway",area:"Pedion Areos",addr:"Μαυρομματαίων 13",dish:"Pumpkin velouté with yogurt & pasteli",note:"Homemade soups to pick up or order.",url:AV},
+ {n:"Stake burger",l:"",cat:"Burgers",area:"Zografou",addr:"",dish:"Burgers",note:"From your label on a Facebook reel. Not found online yet.",url:"https://www.facebook.com/share/r/1ERtqBDdLY",lead:true},
+ {n:"Exarchia burger spot",l:"",cat:"Burgers",area:"Exarchia",addr:"",dish:"Burgers",note:"From your label on a Facebook reel.",url:"https://www.facebook.com/share/r/1McwL4Uqya/",lead:true},
+ {n:"Il Giardino",l:"",cat:"European",area:"Goudi",addr:"",dish:"Italian (by the name)",note:"No online listing found for Goudi yet.",url:"",lead:true},
+ {n:"Το Μαρκόπουλο",l:"To Markopoulo",cat:"Meze & taverna",area:"",addr:"",dish:"",note:"Name from a Google share link.",url:"https://share.google/EnrehhTQQkVWZwf0i",lead:true},
+ ...["De-GPoAN8Vw","DTc9yBFiMIs","DQ_5w6VjHXQ","DQE2aq2jBKF","Dfh0XVsT-ZP","DelyZpOiAFe","DfphQSERpuS","Dfuld1soyPa","Dfzc63to_BS","DgF2cFeq3vz"].map(id=>({inbox:true,url:IG(id)}))
+];
+
+/* ---------- State + storage ---------- */
+let places=[], mode=null, user=null, db=null, unsub=null;
+const st={q:"",cat:null,area:null,seen:"all"};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl=u=>/^https?:\/\//i.test(u||"")?u:"";
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const toast=m=>{const t=document.createElement("div");t.className="toast";t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),2200)};
+const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+
+function col(){return db.collection("eats").doc(user.email.toLowerCase()).collection("places")}
+function savePlace(p){
+  p.updated=Date.now();
+  if(mode==="cloud") return col().doc(p.id).set(p).catch(e=>toast("Couldn't save: "+e.message));
+  const i=places.findIndex(x=>x.id===p.id); if(i<0)places.push(p); else places[i]=p;
+  lsSet(LOCAL_KEY,JSON.stringify(places)); render();
+}
+function removePlace(id){
+  if(mode==="cloud") return col().doc(id).delete().catch(e=>toast("Couldn't delete: "+e.message));
+  places=places.filter(x=>x.id!==id); lsSet(LOCAL_KEY,JSON.stringify(places)); render();
+}
+function seedRows(){const t=Date.now();return SEED.map((p,i)=>({id:uid()+i,n:"",l:"",cat:"",area:"",addr:"",dish:"",note:"",url:"",maps:"",lead:false,been:false,inbox:false,...p,created:t-i}))}
+
+function startLocal(){
+  mode="local"; lsSet(MODE_KEY,"local");
+  try{places=JSON.parse(lsGet(LOCAL_KEY)||"null")}catch(e){places=null}
+  if(!Array.isArray(places)){places=seedRows();lsSet(LOCAL_KEY,JSON.stringify(places))}
+  showApp();
+}
+function startCloud(){
+  mode="cloud"; lsSet(MODE_KEY,"cloud"); showApp();
+  unsub=col().onSnapshot(snap=>{
+    if(snap.empty && !snap.metadata.fromCache && !startCloud.seeded){
+      startCloud.seeded=true;
+      // First sign-in: bring over anything saved locally, otherwise the starter list.
+      let rows; try{rows=JSON.parse(lsGet(LOCAL_KEY)||"null")}catch(e){}
+      if(!Array.isArray(rows)||!rows.length) rows=seedRows();
+      const b=db.batch(); rows.forEach(r=>b.set(col().doc(r.id),r)); b.commit().catch(e=>toast("Couldn't load starter list: "+e.message));
+      return;
+    }
+    places=snap.docs.map(d=>d.data()); render();
+  },e=>toast("Sync error: "+e.message));
+}
+function showApp(){$("#gate").hidden=true;$("#app").hidden=false;render()}
+function showGate(msg){$("#app").hidden=true;$("#gate").hidden=false;$("#gateMsg").textContent=msg||""}
+
+/* ---------- Rendering ---------- */
+const real=()=>places.filter(p=>!p.inbox);
+const count=(k,v)=>real().filter(p=>p[k]===v).length;
+const mapsUrl=p=>safeUrl(p.maps)||"https://www.google.com/maps/search/?api=1&query="+encodeURIComponent([p.n,p.addr||p.area,"Athens"].filter(Boolean).join(" "));
+function srcLabel(u){
+  if(!u) return "";
+  if(/instagram\.com\/(reel|p)\//.test(u)) return "Open Instagram reel";
+  if(/instagram\.com/.test(u)) return "Open Instagram";
+  if(/facebook\.com|fb\.watch/.test(u)) return "Open Facebook reel";
+  if(/tiktok\.com/.test(u)) return "Open TikTok";
+  if(/maps\.app\.goo\.gl|google\.[a-z.]+\/maps/.test(u)) return "Open map pin";
+  try{return "Open "+new URL(u).hostname.replace(/^www\./,"")}catch(e){return "Open source"}
+}
+function chips(el,key,vals,labels){
+  el.innerHTML=vals.map(v=>`<button class="chip" data-v="${esc(v??"")}" aria-pressed="${st[key]===v}">${esc(labels?labels[v]:(v??"All"))}${v&&!labels?`<small>${count(key,v)}</small>`:""}</button>`).join("");
+  el.onclick=e=>{const b=e.target.closest(".chip");if(!b)return;st[key]=b.dataset.v||(key==="seen"?"all":null);render()};
+}
+function drawMap(){
+  const used=Object.keys(AREAS).filter(a=>count("area",a));
+  const m=$("#map");
+  if(!used.length){m.innerHTML=`<text x="170" y="130" text-anchor="middle">Add a place with a neighbourhood to see it here</text>`;return}
+  const la=used.map(k=>AREAS[k][0]),lo=used.map(k=>AREAS[k][1]);
+  let [a0,a1,o0,o1]=[Math.min(...la),Math.max(...la),Math.min(...lo),Math.max(...lo)];
+  const padA=Math.max(.004,(a1-a0)*.05),padO=Math.max(.005,(o1-o0)*.05);a0-=padA;a1+=padA;o0-=padO;o1+=padO;
+  const W=340,H=260,pad=26,k=Math.min((W-2*pad-60)/((o1-o0)*.79),(H-2*pad)/(a1-a0));
+  const xy=([a,o])=>[pad+(o-o0)*.79*k,H-pad-(a-a0)*k];
+  let s=`<path class="sea" d="M0 ${H} L0 ${H-18} Q90 ${H-30} 170 ${H-14} T${W} ${H-22} L${W} ${H}Z"/>`;
+  used.forEach(name=>{const n=count("area",name);const [x,y]=xy(AREAS[name]);const on=st.area===name,fade=st.area&&!on;
+    const firm=real().some(p=>p.area===name&&!p.lead);
+    s+=`<g><circle class="dot${on?" on":""}" data-a="${esc(name)}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${Math.min(4+n*2,14)}" fill="var(--${firm?"accent":"pin"})" opacity="${fade?.3:.85}"><title>${esc(name)}: ${n}</title></circle><text x="${(x+7+Math.min(n*2,10)).toFixed(1)}" y="${(y+3).toFixed(1)}">${esc(name)}</text></g>`});
+  m.innerHTML=s;
+  m.onclick=e=>{const a=e.target.dataset&&e.target.dataset.a;if(a){st.area=st.area===a?null:a;render()}};
+}
+function render(){
+  const R=real();
+  const cats=[...new Set(R.map(p=>p.cat).filter(Boolean))].sort((a,b)=>count("cat",b)-count("cat",a));
+  const areas=[...new Set(R.map(p=>p.area).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  if(st.cat&&!cats.includes(st.cat))st.cat=null; if(st.area&&!areas.includes(st.area))st.area=null;
+  chips($("#cats"),"cat",[null,...cats]); chips($("#areas"),"area",[null,...areas]);
+  chips($("#seen"),"seen",["all","todo","been"],{all:"All",todo:"Not tried",been:"Been"});
+  $("#catList").innerHTML=[...new Set([...CATS,...cats])].map(c=>`<option value="${esc(c)}">`).join("");
+  $("#areaList").innerHTML=[...new Set([...Object.keys(AREAS),...areas])].sort().map(c=>`<option value="${esc(c)}">`).join("");
+  drawMap();
+  const q=st.q.toLowerCase();
+  const rows=R.filter(p=>(!st.cat||p.cat===st.cat)&&(!st.area||p.area===st.area)&&(st.seen==="all"||(st.seen==="been")===!!p.been)&&
+    (!q||[p.n,p.l,p.addr,p.dish,p.note,p.area,p.cat].join(" ").toLowerCase().includes(q)))
+    .sort((a,b)=>(a.lead-b.lead)||(b.created||0)-(a.created||0));
+  $("#list").innerHTML=rows.length?rows.map(p=>{const u=safeUrl(p.url);
+    return `<article class="card${p.been?" done":""}">
+      <div class="top"><div><h3>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(p.n)}</a>`:esc(p.n)}</h3>${p.l?`<div class="gr">${esc(p.l)}</div>`:""}</div>
+      <span class="tag${p.lead?" lead":""}">${p.lead?"To confirm":esc(p.cat||"Other")}</span></div>
+      <div class="addr"><b>${esc(p.area||"Area unknown")}</b> · ${esc(p.addr||"Address to confirm")}</div>
+      ${p.dish?`<div class="dish">${esc(p.dish)}</div>`:""}
+      ${p.note?`<div class="gr">${esc(p.note)}</div>`:""}
+      <div class="foot"><a href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Map ↗</a>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(srcLabel(u))} ↗</a>`:""}
+      <span class="sp"><button class="ghost" data-edit="${esc(p.id)}">Edit</button><button class="ghost" data-been="${esc(p.id)}" aria-pressed="${!!p.been}">${p.been?"Been ✓":"Been?"}</button></span></div></article>`}).join("")
+    :`<p class="empty">${R.length?"No places match. Clear a filter or the search.":"No places yet. Tap “+ Add place” to save your first one."}</p>`;
+  const inbox=places.filter(p=>p.inbox).sort((a,b)=>(a.created||0)-(b.created||0));
+  $("#inbox").innerHTML=inbox.length?inbox.map(p=>{const u=safeUrl(p.url);const tag=/instagram/.test(u)?"IG":/facebook|fb\./.test(u)?"FB":/tiktok/.test(u)?"TT":"Link";
+    return `<div class="it"><span class="src">${tag}</span><a class="id" href="${esc(u)}" target="_blank" rel="noopener" title="${esc(u)}">${esc(u.replace(/^https?:\/\/(www\.)?/,"").replace(/\/?(\?.*)?$/,""))}</a>
+      <button class="btn sm" data-identify="${esc(p.id)}">Identify</button><button class="ghost" data-del="${esc(p.id)}" aria-label="Remove link">✕</button></div>`}).join("")
+    :`<p class="empty">Nothing waiting. Paste a link above to save it for later.</p>`;
+  $("#stats").innerHTML=`<span><b>${R.filter(p=>!p.lead).length}</b> confirmed</span><span><b>${R.filter(p=>p.lead).length}</b> to confirm</span><span><b>${inbox.length}</b> links to identify</span><span><b>${R.filter(p=>p.been).length}</b> tried</span>`;
+  $("#acct").innerHTML=mode==="cloud"&&user
+    ?`${user.photoURL?`<img src="${esc(user.photoURL)}" alt="">`:""}<span>${esc(user.email)}</span><button class="ghost" id="signOut">Sign out</button>`
+    :`<span>Saved on this device</span>${window.firebase?`<button class="ghost" id="toCloud">Sign in to sync</button>`:""}`;
+}
+
+/* ---------- Add / edit dialog ---------- */
+const F=["n","l","cat","area","addr","dish","note","url","maps"];
+let editing=null, fromInbox=null;
+function openDlg(p,inboxItem){
+  editing=p||null; fromInbox=inboxItem||null;
+  $("#dlgTitle").textContent=p?"Edit place":"Add place";
+  F.forEach(k=>$("#f_"+k).value=(p&&p[k])||"");
+  if(inboxItem)$("#f_url").value=inboxItem.url;
+  $("#f_lead").checked=!!(p&&p.lead); $("#f_been").checked=!!(p&&p.been);
+  $("#delWrap").innerHTML=p?`<button class="btn danger" type="button" id="delBtn">Delete</button>`:"";
+  $("#dlg").showModal(); $("#f_n").focus();
+}
+$("#pf").addEventListener("submit",e=>{
+  e.preventDefault();
+  const p=editing?{...editing}:{id:uid(),created:Date.now(),inbox:false};
+  F.forEach(k=>p[k]=$("#f_"+k).value.trim());
+  if(!p.n)return;
+  p.lead=$("#f_lead").checked; p.been=$("#f_been").checked;
+  savePlace(p); if(fromInbox)removePlace(fromInbox.id);
+  $("#dlg").close(); toast(editing?"Saved":"Added "+p.n);
+});
+$("#cancel").onclick=()=>$("#dlg").close();
+$("#delWrap").addEventListener("click",e=>{
+  const b=e.target.closest("button");if(!b||!editing)return;
+  if(b.id==="delBtn"){$("#delWrap").innerHTML=`<button class="btn danger" type="button" id="delSure">Delete ${esc(editing.n)}?</button>`;return}
+  if(b.id==="delSure"){removePlace(editing.id);$("#dlg").close();toast("Deleted")}
+});
+
+/* ---------- Events ---------- */
+$("#addBtn").onclick=()=>openDlg();
+$("#q").oninput=e=>{st.q=e.target.value;render()};
+$("#list").onclick=e=>{
+  const b=e.target.closest("button");if(!b)return;
+  const p=places.find(x=>x.id===(b.dataset.been||b.dataset.edit));if(!p)return;
+  if(b.dataset.been)savePlace({...p,been:!p.been}); else openDlg(p);
+};
+$("#inbox").onclick=e=>{
+  const b=e.target.closest("button");if(!b)return;
+  const p=places.find(x=>x.id===(b.dataset.identify||b.dataset.del));if(!p)return;
+  if(b.dataset.identify)openDlg(null,p); else{removePlace(p.id);toast("Link removed")}
+};
+$("#linkForm").onsubmit=e=>{
+  e.preventDefault();const u=$("#linkIn").value.trim();if(!safeUrl(u))return toast("Paste a full link starting with https://");
+  if(places.some(p=>p.url===u))return toast("That link is already saved");
+  savePlace({id:uid(),inbox:true,url:u,created:Date.now()});$("#linkIn").value="";toast("Link saved");
+};
+document.addEventListener("click",e=>{
+  if(e.target.id==="signOut"){if(unsub)unsub();firebase.auth().signOut()}
+  if(e.target.id==="toCloud")googleSignIn();
+});
+$("#localMode").onclick=startLocal;
+$("#signIn").onclick=()=>googleSignIn();
+
+/* ---------- Firebase auth ---------- */
+function googleSignIn(){
+  if(!window.firebase)return toast("Sign-in isn't available offline");
+  firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider())
+    .catch(err=>showGate("Sign-in failed: "+err.message));
+}
+if(window.firebase&&FIREBASE_CONFIG.apiKey){
+  firebase.initializeApp(FIREBASE_CONFIG);
+  db=firebase.firestore();
+  try{db.enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}
+  firebase.auth().onAuthStateChanged(u=>{
+    user=u;
+    if(u&&u.email){startCloud();return}
+    if(unsub){unsub();unsub=null}
+    if(lsGet(MODE_KEY)==="local")startLocal(); else showGate();
+  });
+}else startLocal();
+
+if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
