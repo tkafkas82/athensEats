@@ -75,6 +75,11 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible,te
 .gr{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .tag{font:600 11px var(--body);letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:5px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
 .tag.lead{background:var(--pin-soft);color:var(--pin)}
+.card.noloc{border-style:dashed;border-color:var(--pin)}
+.noloc-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--pin-soft);color:var(--ink);border-radius:6px;padding:6px 9px;font-size:13px}
+.noloc-bar b{color:var(--pin);font-weight:600}
+.noloc-bar a,.noloc-bar button{color:var(--pin);font-weight:600;text-decoration:none;background:none;border:0;padding:0;font-size:13px}
+.noloc-bar a:hover,.noloc-bar button:hover{text-decoration:underline}
 .addr{font:13px var(--mono);color:var(--muted);overflow-wrap:anywhere}
 .addr b{color:var(--ink);font-weight:500}
 .dish{font-size:14px;overflow-wrap:anywhere}
@@ -420,19 +425,21 @@ function render(){
   const areas=[...new Set(R.map(p=>p.area).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
   if(st.cat&&!cats.includes(st.cat))st.cat=null; if(st.area&&!areas.includes(st.area))st.area=null;
   chips($("#cats"),"cat",[null,...cats]); chips($("#areas"),"area",[null,...areas]);
-  chips($("#seen"),"seen",["all","todo","been"],{all:"All",todo:"Not tried",been:"Been"});
+  chips($("#seen"),"seen",["all","todo","been","noloc"],{all:"All",todo:"Not tried",been:"Been",noloc:`No address (${R.filter(p=>!p.addr).length})`});
   $("#catList").innerHTML=[...new Set([...CATS,...cats])].map(c=>`<option value="${esc(c)}">`).join("");
   $("#areaList").innerHTML=[...new Set([...Object.keys(AREAS),...areas])].sort().map(c=>`<option value="${esc(c)}">`).join("");
   drawMap();
   const q=st.q.toLowerCase();
-  const rows=R.filter(p=>(!st.cat||p.cat===st.cat)&&(!st.area||p.area===st.area)&&(st.seen==="all"||(st.seen==="been")===!!p.been)&&
+  const rows=R.filter(p=>(!st.cat||p.cat===st.cat)&&(!st.area||p.area===st.area)&&(st.seen==="all"||(st.seen==="noloc"?!p.addr:(st.seen==="been")===!!p.been))&&
     (!q||[p.n,p.l,p.addr,p.dish,p.note,p.area,p.cat].join(" ").toLowerCase().includes(q)))
     .sort((a,b)=>(a.lead-b.lead)||(b.created||0)-(a.created||0));
   $("#list").innerHTML=rows.length?rows.map(p=>{const u=safeUrl(p.url);
-    return `<article class="card${p.been?" done":""}">
+    const noloc=!p.addr;
+    return `<article class="card${p.been?" done":""}${noloc?" noloc":""}">
       <div class="top"><div><h3>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(p.n)}</a>`:esc(p.n)}</h3>${p.l?`<div class="gr">${esc(p.l)}</div>`:""}</div>
       <span class="tag${p.lead?" lead":""}">${p.lead?"To confirm":esc(p.cat||"Other")}</span></div>
-      <div class="addr"><b>${esc(p.area||"Area unknown")}</b> · ${esc(p.addr||"Address to confirm")}</div>
+      ${noloc?`<div class="noloc-bar"><b>📍 No address yet</b>${p.area?`<span>${esc(p.area)}</span>`:`<span>Area unknown</span>`}<a href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Find on Maps ↗</a><button type="button" data-edit="${esc(p.id)}">Add address</button></div>`
+        :`<div class="addr"><b>${esc(p.area||"Area unknown")}</b> · ${esc(p.addr)}</div>`}
       ${p.dish?`<div class="dish">${esc(p.dish)}</div>`:""}
       ${p.note?`<div class="gr">${esc(p.note)}</div>`:""}
       <div class="foot"><a href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Map ↗</a>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(srcLabel(u))} ↗</a>`:""}
