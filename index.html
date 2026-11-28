@@ -104,6 +104,7 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
 .check input{width:auto}
 .actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
 .actions .left{margin-right:auto}
+.banner{background:var(--pin-soft);color:var(--ink);border:1px solid var(--pin);border-radius:8px;padding:10px 14px;font-size:14px}
 .mem{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px;min-width:0}
 .mem span:first-child{overflow-wrap:anywhere}
 #listSel{width:auto;font-size:13px;padding:4px 8px}
@@ -126,6 +127,7 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
 </div>
 
 <div class="wrap" id="app" hidden>
+  <div class="banner" id="banner" role="status" hidden></div>
   <header>
     <div>
       <h1>Athens <span>Eats</span> List</h1>
@@ -279,7 +281,13 @@ const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 
 const me=()=>(user&&user.email||"").toLowerCase();
 const listRef=id=>db.collection("lists").doc(id||listId);
-function col(){return listRef().collection("places")}
+let legacy=false, seeded={};
+function col(){return legacy?db.collection("eats").doc(me()).collection("places"):listRef().collection("places")}
+function banner(msg){const b=$("#banner");b.hidden=!msg;b.textContent=msg||""}
+async function seedInto(ref){
+  const rows=seedRows();
+  for(let i=0;i<rows.length;i+=400){const b=db.batch();rows.slice(i,i+400).forEach(r=>b.set(ref.doc(r.id),r));await b.commit()}
+}
 const curList=()=>lists.find(l=>l.id===listId);
 function savePlace(p){
   p.updated=Date.now();
@@ -309,14 +317,31 @@ function startCloud(){
     if(!lists.length){if(!creating)createFirstList();return}
     const saved=lsGet(LIST_KEY);
     const pick=lists.find(l=>l.id===listId)||lists.find(l=>l.id===saved)||lists.find(l=>l.accessEmails.length>1)||lists[0];
+    banner("");
     if(pick.id!==listId)openList(pick.id); else render();
-  },e=>toast("Sync error: "+e.message));
+  },e=>{
+    // Shared-list rules not published yet: fall back to the personal list so nothing goes missing.
+    if(e.code==="permission-denied")openLegacy();
+    else banner("Can't reach your list: "+e.message);
+  });
 }
-function openList(id){
-  listId=id; lsSet(LIST_KEY,id); places=[];
+function watchPlaces(){
   if(unsub)unsub();
-  unsub=col().onSnapshot(snap=>{places=snap.docs.map(d=>d.data());render()},e=>toast("Sync error: "+e.message));
-  render();
+  unsub=col().onSnapshot(snap=>{
+    const key=legacy?"legacy":listId, L=curList();
+    if(snap.empty&&!snap.metadata.fromCache&&!seeded[key]&&(legacy||(L&&L.owner===me()))){
+      // Empty list: load the starter places.
+      seeded[key]=true; seedInto(col()).then(()=>toast("Loaded your places")).catch(err=>banner("Couldn't load your places: "+err.message));
+      return;
+    }
+    places=snap.docs.map(d=>d.data());render();
+  },e=>banner("Can't read places: "+e.message));
+}
+function openList(id){legacy=false;listId=id;lsSet(LIST_KEY,id);places=[];watchPlaces();render()}
+function openLegacy(){
+  legacy=true;listId=null;lists=[];places=[];
+  banner("Sharing needs the updated Firestore rules (see SETUP.md). Until then your list is saved only to your account.");
+  watchPlaces();render();
 }
 async function createFirstList(){
   creating=true;
@@ -327,12 +352,13 @@ async function createFirstList(){
     if(!rows){try{rows=JSON.parse(lsGet(LOCAL_KEY)||"null")}catch(e){}}
     if(!Array.isArray(rows)||!rows.length)rows=seedRows();
     const ref=db.collection("lists").doc();
+    seeded[ref.id]=true; // this function fills it; stop watchPlaces from seeding it a second time
     await ref.set({name:"Athens Eats",owner:me(),accessEmails:[me()],created:Date.now()});
     for(let i=0;i<rows.length;i+=400){const b=db.batch();rows.slice(i,i+400).forEach(r=>b.set(ref.collection("places").doc(r.id),r));await b.commit()}
   }catch(e){toast("Couldn't create your list: "+e.message)}
   creating=false;
 }
-function stopCloud(){if(unsub)unsub();if(listsUnsub)listsUnsub();unsub=listsUnsub=null;lists=[];listId=null;places=[]}
+function stopCloud(){legacy=false;banner("");if(unsub)unsub();if(listsUnsub)listsUnsub();unsub=listsUnsub=null;lists=[];listId=null;places=[]}
 function showApp(){$("#gate").hidden=true;$("#app").hidden=false;render()}
 function showGate(msg){$("#app").hidden=true;$("#gate").hidden=false;$("#gateMsg").textContent=msg||""}
 

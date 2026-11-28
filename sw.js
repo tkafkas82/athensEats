@@ -1,5 +1,5 @@
 /* Athens Eats service worker — offline app shell */
-const CACHE = "athenseats-v2";  // bump on every deploy to force-refresh installed clients
+const CACHE = "athenseats-v3";  // bump on every deploy to force-refresh installed clients
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
