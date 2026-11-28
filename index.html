@@ -480,15 +480,15 @@ async function aiFill(){
   const btn=$("#aiBtn");btn.disabled=true;btn.textContent="Looking up…";
   aiMsg("Reading the link. This usually takes a few seconds.");
   try{
-    const r=await fetch("/api/lookup",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+await user.getIdToken()},body:JSON.stringify({url})});
-    const data=await r.json().catch(()=>({error:"The server sent an unexpected reply ("+r.status+")."}));
+    const r=await fetch("/api/lookup",{signal:AbortSignal.timeout(65000),method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+await user.getIdToken()},body:JSON.stringify({url})});
+    const data=await r.json().catch(()=>({error:(r.status===504?"The lookup took too long (server time limit). Try again in a moment.":"The server sent an unexpected reply ("+r.status+").")}));
     if(!r.ok||!data.place)throw new Error(data.error||"Lookup failed ("+r.status+").");
     const p=data.place;
     ["n","l","cat","area","addr","dish","note","maps"].forEach(k=>{if(p[k])$("#f_"+k).value=p[k]});
     if(!$("#f_url").value)$("#f_url").value=url;
     $("#f_lead").checked=!!p.lead||!p.addr;
     aiMsg(p.lead||!p.addr?"Filled in. Some details couldn't be confirmed, so it's marked “to confirm”. Check and Save.":"Filled in. Check the details and tap Save.");
-  }catch(e){aiMsg(e.message,true)}
+  }catch(e){aiMsg(e.name==="TimeoutError"?"The lookup took too long. Try again, or fill it in by hand.":e.message,true)}
   btn.disabled=false;btn.textContent="Fill";
 }
 $("#aiBtn").onclick=aiFill;

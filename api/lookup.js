@@ -26,10 +26,11 @@ Reply with only a JSON object, no other text, with these fields:
 ${FIELDS}`;
 
 async function verifyUser(req) {
+  // (5 s deadline so a slow Google sign-in check can't eat the whole request)
   const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!token) return null;
   const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idToken: token }),
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idToken: token }), signal: AbortSignal.timeout(5000),
   });
   if (!r.ok) return null;
   const u = (await r.json()).users?.[0];
@@ -46,12 +47,12 @@ const meta = (html, key) => {
 const textOf = html => decode(html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ")).replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
 
 async function get(url, ua) {
-  const r = await fetch(url, { redirect: "follow", headers: { "user-agent": ua, "accept-language": "el,en;q=0.8" }, signal: AbortSignal.timeout(8000) });
+  const r = await fetch(url, { redirect: "follow", headers: { "user-agent": ua, "accept-language": "el,en;q=0.8" }, signal: AbortSignal.timeout(6000) });
   return { finalUrl: r.url, html: await r.text() };
 }
 
 // Read whatever the link exposes without a login. Instagram's embed page carries the caption.
-async function readLink(url) {
+export async function readLink(url) {
   const parts = [];
   try {
     const ig = url.match(/instagram\.com\/(?:[^/]+\/)?(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/);
@@ -69,13 +70,43 @@ async function readLink(url) {
     if (d) parts.push(`Description: ${d}`);
     if (!ig && !/facebook\.com|instagram\.com/.test(finalUrl)) {
       // Articles: the main text holds the details. Long pages are cut to keep the request fast.
-      const body = textOf(html);
-      if (body) parts.push(`Page text (first 12000 characters):\n${body.slice(0, 12000)}`);
+      const main = html.match(/<article[\s\S]*?<\/article>/i)?.[0] || html.match(/<main[\s\S]*?<\/main>/i)?.[0] || html;
+      const body = textOf(main);
+      if (body) parts.push(`Page text (first 8000 characters):\n${body.slice(0, 8000)}`);
     }
   } catch (e) {
     parts.push(`(Could not read the link: ${e.message})`);
   }
   return parts.join("\n\n");
+}
+
+// Gemini: try the long-standing generateContent endpoint first (fast, JSON mode), then the newer
+// Interactions endpoint. Each call has a deadline so the whole request stays under Vercel's 60 s limit.
+async function askGemini(prompt) {
+  const key = process.env.GEMINI_API_KEY, errs = [];
+  const call = async (url, body, ms) => {
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key, "Api-Revision": "2026-05-20" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+      return { r, data: await r.json().catch(() => ({})) };
+    } catch (e) { return { err: e.name === "TimeoutError" ? `no answer within ${ms / 1000}s` : e.message }; }
+  };
+  const a = await call(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+    { contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0 } }, 20000);
+  if (a.r?.ok) {
+    const text = (a.data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+    if (text) return { text };
+  }
+  if (a.r?.status === 429) return { error: "Gemini's free limit was reached. Try again in a minute.", status: 429 };
+  errs.push(`generateContent: ${a.err || `${a.r.status} ${a.data.error?.message || "empty reply"}`}`);
+  const b = await call("https://generativelanguage.googleapis.com/v1beta/interactions", { model: MODEL, input: prompt }, 20000);
+  if (b.r?.ok) {
+    const d = b.data;
+    const text = d.output_text || (d.steps || d.outputs || []).filter(x => !x.type || x.type === "model_output" || x.type === "text").flatMap(x => x.content || [x]).filter(c => c.type === "text" && c.text).map(c => c.text).join("");
+    if (text) return { text };
+  }
+  if (b.r?.status === 429) return { error: "Gemini's free limit was reached. Try again in a minute.", status: 429 };
+  errs.push(`interactions: ${b.err || `${b.r.status} ${b.data.error?.message || "empty reply"}`}`);
+  return { error: `Gemini didn't answer (model ${MODEL}). ${errs.join(" | ")}`, status: 502 };
 }
 
 export default async function handler(req, res) {
@@ -91,23 +122,13 @@ export default async function handler(req, res) {
   if (!source.trim()) return res.status(422).json({ error: "Couldn't read anything from that link. Fill it in by hand." });
 
   try {
-    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY, "Api-Revision": "2026-05-20" },
-      body: JSON.stringify({ model: MODEL, input: `${PROMPT}
+    const { text, error, status } = await askGemini(`${PROMPT}
 
 Link: ${url}
 
 Text from the link:
-${source}` }),
-      signal: AbortSignal.timeout(60000),
-    });
-    const data = await r.json().catch(() => ({}));
-    if (r.status === 429) return res.status(429).json({ error: "Gemini's free limit was reached. Try again later." });
-    if (!r.ok) return res.status(502).json({ error: `Gemini error (${r.status}): ${data.error?.message || "no details"}` });
-    const text = data.output_text
-      || (data.steps || []).filter(s => s.type === "model_output").flatMap(s => s.content || []).filter(c => c.type === "text").map(c => c.text).join("")
-      || (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+${source}`);
+    if (error) return res.status(status || 502).json({ error });
     const json = text.match(/\{[\s\S]*\}/);
     if (!json) return res.status(502).json({ error: "Gemini didn't return place details. Fill it in by hand." });
     const p = JSON.parse(json[0]);
