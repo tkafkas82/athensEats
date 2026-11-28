@@ -28,6 +28,7 @@
   --bg:#141812; --surface:#1c211a; --ink:#e7ecdf; --muted:#9ba792; --line:#2f362b;
   --accent:#8fcf8f; --accent-soft:#25331f; --pin:#f0a35a; --pin-soft:#3a2a18; --dim:#4a5444; --danger:#f2867e; color-scheme:dark}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--body);
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
@@ -103,6 +104,9 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
 .check input{width:auto}
 .actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
 .actions .left{margin-right:auto}
+.mem{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px;min-width:0}
+.mem span:first-child{overflow-wrap:anywhere}
+#listSel{width:auto;font-size:13px;padding:4px 8px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 20px);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:14px;z-index:20}
 .gate{max-width:440px;margin:10vh auto;display:grid;gap:14px;text-align:left}
 .gate h1{font:800 2.6rem/1 var(--display);margin:0}
@@ -129,7 +133,10 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
       <div class="stats" id="stats"></div>
     </div>
     <div style="display:grid;gap:10px;justify-items:end">
-      <button class="btn primary" id="addBtn">+ Add place</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+        <button class="btn" id="shareBtn" hidden>Share list</button>
+        <button class="btn primary" id="addBtn">+ Add place</button>
+      </div>
       <div class="acct" id="acct"></div>
     </div>
   </header>
@@ -188,13 +195,25 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
     </div>
   </form>
 </dialog>
+<dialog id="share">
+  <form method="dialog" onsubmit="return false">
+    <h2>Share this list</h2>
+    <p class="gr" style="margin:0">Add someone's Google email. When they sign in with it, they see this list and can add, edit and tick places too. Changes show up for everyone right away.</p>
+    <div id="members"></div>
+    <div class="addlink" style="margin:0">
+      <input id="memIn" type="email" placeholder="friend@gmail.com" aria-label="Email to add">
+      <button class="btn primary" type="button" id="memAdd">Add</button>
+    </div>
+    <div class="actions"><button class="btn" type="button" id="shareClose">Done</button></div>
+  </form>
+</dialog>
 <datalist id="catList"></datalist>
 <datalist id="areaList"></datalist>
 
 <script>
 "use strict";
 /* ---------- Config ---------- */
-// Same Firebase project as SplitMate. Data lives in eats/{email}/places — see SETUP.md for the rules block.
+// Same Firebase project as SplitMate. Data lives in lists/{listId} (members) and lists/{listId}/places — see SETUP.md for the rules.
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyAixEeEWpqUQvDitqRD_jQp9UhSn0rGJuI",
   authDomain: "splitmate-41165.firebaseapp.com",
@@ -203,7 +222,7 @@ const FIREBASE_CONFIG = {
   messagingSenderId: "647819317682",
   appId: "1:647819317682:web:6f79cf1a2bd56e35fd14ab"
 };
-const LOCAL_KEY="athenseats-places", MODE_KEY="athenseats-mode";
+const LOCAL_KEY="athenseats-places", MODE_KEY="athenseats-mode", LIST_KEY="athenseats-list";
 
 /* Approximate centre of each neighbourhood, for the dot map. Unknown areas still work, they just aren't drawn. */
 const AREAS={
@@ -248,7 +267,7 @@ const SEED=[
 ];
 
 /* ---------- State + storage ---------- */
-let places=[], mode=null, user=null, db=null, unsub=null;
+let places=[], mode=null, user=null, db=null, unsub=null, lists=[], listId=null, listsUnsub=null, creating=false;
 const st={q:"",cat:null,area:null,seen:"all"};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -258,7 +277,10 @@ const toast=m=>{const t=document.createElement("div");t.className="toast";t.text
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 
-function col(){return db.collection("eats").doc(user.email.toLowerCase()).collection("places")}
+const me=()=>(user&&user.email||"").toLowerCase();
+const listRef=id=>db.collection("lists").doc(id||listId);
+function col(){return listRef().collection("places")}
+const curList=()=>lists.find(l=>l.id===listId);
 function savePlace(p){
   p.updated=Date.now();
   if(mode==="cloud") return col().doc(p.id).set(p).catch(e=>toast("Couldn't save: "+e.message));
@@ -277,20 +299,40 @@ function startLocal(){
   if(!Array.isArray(places)){places=seedRows();lsSet(LOCAL_KEY,JSON.stringify(places))}
   showApp();
 }
+/* Cloud mode: find every list this email is a member of, open one, and live-sync its places. */
 function startCloud(){
   mode="cloud"; lsSet(MODE_KEY,"cloud"); showApp();
-  unsub=col().onSnapshot(snap=>{
-    if(snap.empty && !snap.metadata.fromCache && !startCloud.seeded){
-      startCloud.seeded=true;
-      // First sign-in: bring over anything saved locally, otherwise the starter list.
-      let rows; try{rows=JSON.parse(lsGet(LOCAL_KEY)||"null")}catch(e){}
-      if(!Array.isArray(rows)||!rows.length) rows=seedRows();
-      const b=db.batch(); rows.forEach(r=>b.set(col().doc(r.id),r)); b.commit().catch(e=>toast("Couldn't load starter list: "+e.message));
-      return;
-    }
-    places=snap.docs.map(d=>d.data()); render();
+  if(listsUnsub)listsUnsub();
+  listsUnsub=db.collection("lists").where("accessEmails","array-contains",me()).onSnapshot(snap=>{
+    if(snap.empty&&snap.metadata.fromCache)return;
+    lists=snap.docs.map(d=>({id:d.id,...d.data()}));
+    if(!lists.length){if(!creating)createFirstList();return}
+    const saved=lsGet(LIST_KEY);
+    const pick=lists.find(l=>l.id===listId)||lists.find(l=>l.id===saved)||lists.find(l=>l.accessEmails.length>1)||lists[0];
+    if(pick.id!==listId)openList(pick.id); else render();
   },e=>toast("Sync error: "+e.message));
 }
+function openList(id){
+  listId=id; lsSet(LIST_KEY,id); places=[];
+  if(unsub)unsub();
+  unsub=col().onSnapshot(snap=>{places=snap.docs.map(d=>d.data());render()},e=>toast("Sync error: "+e.message));
+  render();
+}
+async function createFirstList(){
+  creating=true;
+  try{
+    // First sign-in: bring over the old per-user list or this device's list, otherwise the starter list.
+    let rows=null;
+    try{const old=await db.collection("eats").doc(me()).collection("places").get();if(!old.empty)rows=old.docs.map(d=>d.data())}catch(e){}
+    if(!rows){try{rows=JSON.parse(lsGet(LOCAL_KEY)||"null")}catch(e){}}
+    if(!Array.isArray(rows)||!rows.length)rows=seedRows();
+    const ref=db.collection("lists").doc();
+    await ref.set({name:"Athens Eats",owner:me(),accessEmails:[me()],created:Date.now()});
+    for(let i=0;i<rows.length;i+=400){const b=db.batch();rows.slice(i,i+400).forEach(r=>b.set(ref.collection("places").doc(r.id),r));await b.commit()}
+  }catch(e){toast("Couldn't create your list: "+e.message)}
+  creating=false;
+}
+function stopCloud(){if(unsub)unsub();if(listsUnsub)listsUnsub();unsub=listsUnsub=null;lists=[];listId=null;places=[]}
 function showApp(){$("#gate").hidden=true;$("#app").hidden=false;render()}
 function showGate(msg){$("#app").hidden=true;$("#gate").hidden=false;$("#gateMsg").textContent=msg||""}
 
@@ -357,8 +399,13 @@ function render(){
       <button class="btn sm" data-identify="${esc(p.id)}">Identify</button><button class="ghost" data-del="${esc(p.id)}" aria-label="Remove link">✕</button></div>`}).join("")
     :`<p class="empty">Nothing waiting. Paste a link above to save it for later.</p>`;
   $("#stats").innerHTML=`<span><b>${R.filter(p=>!p.lead).length}</b> confirmed</span><span><b>${R.filter(p=>p.lead).length}</b> to confirm</span><span><b>${inbox.length}</b> links to identify</span><span><b>${R.filter(p=>p.been).length}</b> tried</span>`;
+  const L=curList();
+  $("#shareBtn").hidden=!(mode==="cloud"&&L);
+  if(L)$("#shareBtn").textContent=L.accessEmails.length>1?`Shared with ${L.accessEmails.length-1}`:"Share list";
+  if($("#share").open)renderMembers();
+  const sw=lists.length>1?`<select id="listSel" aria-label="Choose list">${lists.map(l=>`<option value="${esc(l.id)}"${l.id===listId?" selected":""}>${esc(l.owner===me()?"My list":l.owner.split("@")[0]+"'s list")} · ${l.accessEmails.length}</option>`).join("")}</select>`:"";
   $("#acct").innerHTML=mode==="cloud"&&user
-    ?`${user.photoURL?`<img src="${esc(user.photoURL)}" alt="">`:""}<span>${esc(user.email)}</span><button class="ghost" id="signOut">Sign out</button>`
+    ?`${sw}${user.photoURL?`<img src="${esc(user.photoURL)}" alt="">`:""}<span>${esc(user.email)}</span><button class="ghost" id="signOut">Sign out</button>`
     :`<span>Saved on this device</span>${window.firebase?`<button class="ghost" id="toCloud">Sign in to sync</button>`:""}`;
 }
 
@@ -408,8 +455,33 @@ $("#linkForm").onsubmit=e=>{
   if(places.some(p=>p.url===u))return toast("That link is already saved");
   savePlace({id:uid(),inbox:true,url:u,created:Date.now()});$("#linkIn").value="";toast("Link saved");
 };
+/* ---------- Sharing ---------- */
+function renderMembers(){
+  const L=curList();if(!L)return;
+  $("#members").innerHTML=L.accessEmails.map(e=>`<div class="mem"><span>${esc(e)}${e===me()?" (you)":""}</span>${e===L.owner?`<span class="gr">Owner</span>`:`<button class="ghost" type="button" data-rm="${esc(e)}">${e===me()?"Leave list":"Remove"}</button>`}</div>`).join("");
+}
+$("#shareBtn").onclick=()=>{renderMembers();$("#share").showModal();$("#memIn").focus()};
+$("#shareClose").onclick=()=>$("#share").close();
+function addMember(){
+  const e=$("#memIn").value.trim().toLowerCase(),L=curList();
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))return toast("Enter a full email address");
+  if(L.accessEmails.includes(e))return toast("Already on this list");
+  listRef().update({accessEmails:firebase.firestore.FieldValue.arrayUnion(e)})
+    .then(()=>{$("#memIn").value="";toast("Added "+e+". They'll see the list when they sign in.")})
+    .catch(err=>toast("Couldn't add: "+err.message));
+}
+$("#memAdd").onclick=addMember;
+$("#memIn").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();addMember()}};
+$("#members").onclick=e=>{
+  const b=e.target.closest("[data-rm]");if(!b)return;const em=b.dataset.rm;
+  if(b.dataset.sure!=="1"){b.dataset.sure="1";b.textContent=em===me()?"Leave for good?":"Remove "+em.split("@")[0]+"?";return}
+  if(em===me()){$("#share").close();listId=null}
+  listRef(curList().id).update({accessEmails:firebase.firestore.FieldValue.arrayRemove(em)}).catch(err=>toast("Couldn't remove: "+err.message));
+};
+document.addEventListener("change",e=>{if(e.target.id==="listSel")openList(e.target.value)});
+
 document.addEventListener("click",e=>{
-  if(e.target.id==="signOut"){if(unsub)unsub();firebase.auth().signOut()}
+  if(e.target.id==="signOut"){stopCloud();firebase.auth().signOut()}
   if(e.target.id==="toCloud")googleSignIn();
 });
 $("#localMode").onclick=startLocal;
@@ -428,7 +500,7 @@ if(window.firebase&&FIREBASE_CONFIG.apiKey){
   firebase.auth().onAuthStateChanged(u=>{
     user=u;
     if(u&&u.email){startCloud();return}
-    if(unsub){unsub();unsub=null}
+    stopCloud();
     if(lsGet(MODE_KEY)==="local")startLocal(); else showGate();
   });
 }else startLocal();

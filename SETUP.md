@@ -8,12 +8,38 @@ Firebase console → splitmate-41165 → Firestore → **Rules**. Add this block
 `match /databases/{database}/documents { ... }`, next to the `groups` and `userPrefs` blocks, then **Publish**:
 
 ```
+    // Shared food lists: members are the emails in accessEmails.
+    match /lists/{listId} {
+      allow read: if request.auth != null
+        && request.auth.token.email in resource.data.accessEmails;
+      allow create: if request.auth != null
+        && request.auth.token.email in request.resource.data.accessEmails
+        && request.resource.data.owner == request.auth.token.email;
+      // Any member can add/remove members; the owner can't be changed or removed.
+      allow update: if request.auth != null
+        && request.auth.token.email in resource.data.accessEmails
+        && request.resource.data.owner == resource.data.owner
+        && resource.data.owner in request.resource.data.accessEmails;
+      allow delete: if request.auth != null
+        && request.auth.token.email == resource.data.owner;
+
+      match /places/{placeId} {
+        allow read, write: if request.auth != null
+          && request.auth.token.email in get(/databases/$(database)/documents/lists/$(listId)).data.accessEmails;
+      }
+    }
+
+    // Old single-user location (only read once, to move data into a list).
     match /eats/{userId}/places/{placeId} {
-      // Each user can only read/write their own food list (keyed by their email).
       allow read, write: if request.auth != null
         && request.auth.token.email.lower() == userId;
     }
 ```
+
+## Sharing
+Tap **Share list**, add someone's Google email. When they sign in with that email they open
+the same list and can add, edit and tick places. If someone is on more than one list, a
+switcher appears next to their email.
 
 ## 2. Deploy to Vercel
 1. Push this folder to a GitHub repo.
