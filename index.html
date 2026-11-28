@@ -313,7 +313,9 @@ function startCloud(){
   if(listsUnsub)listsUnsub();
   listsUnsub=db.collection("lists").where("accessEmails","array-contains",me()).onSnapshot(snap=>{
     if(snap.empty&&snap.metadata.fromCache)return;
-    lists=snap.docs.map(d=>({id:d.id,...d.data()}));
+    // Skip a list that's still being saved: the server can't check membership on it yet.
+    lists=snap.docs.filter(d=>!d.metadata.hasPendingWrites).map(d=>({id:d.id,...d.data()}));
+    if(!lists.length&&snap.docs.length)return;
     if(!lists.length){if(!creating)createFirstList();return}
     const saved=lsGet(LIST_KEY);
     const pick=lists.find(l=>l.id===listId)||lists.find(l=>l.id===saved)||lists.find(l=>l.accessEmails.length>1)||lists[0];
@@ -325,7 +327,7 @@ function startCloud(){
     else banner("Can't reach your list: "+e.message);
   });
 }
-function watchPlaces(){
+function watchPlaces(tries=0){
   if(unsub)unsub();
   unsub=col().onSnapshot(snap=>{
     const key=legacy?"legacy":listId, L=curList();
@@ -335,7 +337,11 @@ function watchPlaces(){
       return;
     }
     places=snap.docs.map(d=>d.data());render();
-  },e=>banner("Can't read places: "+e.message));
+  },e=>{
+    // A brand-new list can take a moment to be readable; retry a few times before showing an error.
+    if(e.code==="permission-denied"&&tries<4){setTimeout(()=>watchPlaces(tries+1),1500*(tries+1));return}
+    banner((legacy?"Can't read your personal list":"Can't read the shared list")+": "+e.message+" Check the Firestore rules in SETUP.md.");
+  });
 }
 function openList(id){legacy=false;listId=id;lsSet(LIST_KEY,id);places=[];watchPlaces();render()}
 function openLegacy(){
