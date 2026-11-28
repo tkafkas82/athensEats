@@ -80,33 +80,39 @@ export async function readLink(url) {
   return parts.join("\n\n");
 }
 
-// Gemini: try the long-standing generateContent endpoint first (fast, JSON mode), then the newer
-// Interactions endpoint. Each call has a deadline so the whole request stays under Vercel's 60 s limit.
+// Gemini: try free models in turn, so a busy one (503) or a renamed one (404) doesn't stop the lookup.
+// Each try has a deadline so the whole request stays under Vercel's 60 s limit.
+const MODELS = [...new Set([MODEL, "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen"])];
 async function askGemini(prompt) {
-  const key = process.env.GEMINI_API_KEY, errs = [];
-  const call = async (url, body, ms) => {
+  const key = process.env.GEMINI_API_KEY, errs = [], started = Date.now();
+  for (const model of MODELS) {
+    const left = 48000 - (Date.now() - started);
+    if (left < 5000) break;
     try {
-      const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key, "Api-Revision": "2026-05-20" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
-      return { r, data: await r.json().catch(() => ({})) };
-    } catch (e) { return { err: e.name === "TimeoutError" ? `no answer within ${ms / 1000}s` : e.message }; }
-  };
-  const a = await call(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-    { contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0 } }, 20000);
-  if (a.r?.ok) {
-    const text = (a.data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
-    if (text) return { text };
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0 } }),
+        signal: AbortSignal.timeout(Math.min(15000, left)),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (r.ok) {
+        const text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+        if (text) return { text, model };
+        errs.push(`${model}: empty reply`);
+        continue;
+      }
+      if (r.status === 400 || r.status === 401 || r.status === 403) {
+        const m = data.error?.message || "";
+        if (/api key/i.test(m)) return { error: "The Gemini API key in Vercel isn't valid. Check GEMINI_API_KEY.", status: 500 };
+      }
+      errs.push(`${model}: ${r.status} ${(data.error?.message || "").slice(0, 80)}`);
+    } catch (e) {
+      errs.push(`${model}: ${e.name === "TimeoutError" ? "too slow" : e.message}`);
+    }
   }
-  if (a.r?.status === 429) return { error: "Gemini's free limit was reached. Try again in a minute.", status: 429 };
-  errs.push(`generateContent: ${a.err || `${a.r.status} ${a.data.error?.message || "empty reply"}`}`);
-  const b = await call("https://generativelanguage.googleapis.com/v1beta/interactions", { model: MODEL, input: prompt }, 20000);
-  if (b.r?.ok) {
-    const d = b.data;
-    const text = d.output_text || (d.steps || d.outputs || []).filter(x => !x.type || x.type === "model_output" || x.type === "text").flatMap(x => x.content || [x]).filter(c => c.type === "text" && c.text).map(c => c.text).join("");
-    if (text) return { text };
-  }
-  if (b.r?.status === 429) return { error: "Gemini's free limit was reached. Try again in a minute.", status: 429 };
-  errs.push(`interactions: ${b.err || `${b.r.status} ${b.data.error?.message || "empty reply"}`}`);
-  return { error: `Gemini didn't answer (model ${MODEL}). ${errs.join(" | ")}`, status: 502 };
+  const busy = errs.every(e => / (429|503) |too slow/.test(e));
+  return { error: busy ? "Gemini is busy right now. Try again in a minute." : `Gemini didn't answer. ${errs.join(" | ")}`, status: 503 };
 }
 
 export default async function handler(req, res) {
