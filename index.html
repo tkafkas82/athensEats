@@ -65,6 +65,10 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible,te
 .chip{font:500 13px var(--body);border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:5px 11px;border-radius:999px}
 .chip[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .chip small{opacity:.6;margin-left:4px;font-family:var(--mono)}
+.searchbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.searchbar input{flex:1 1 280px;font-size:16px;padding:12px 14px;border-radius:10px;border-color:var(--dim)}
+.sres{font:500 13px var(--mono);color:var(--muted)}
+.nomaps{font:600 11px var(--body);color:var(--pin);border:1px dashed var(--pin);border-radius:5px;padding:1px 6px}
 .list{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .card.done{opacity:.6}
@@ -150,13 +154,18 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
     </div>
   </header>
 
+  <div class="searchbar">
+    <input type="search" id="q" placeholder="Search places: name, dish, street, area, notes…" aria-label="Search places" autocomplete="off">
+    <span class="sres" id="sres"></span>
+    <button class="ghost" type="button" id="clearAll" hidden>Clear filters</button>
+  </div>
+
   <div class="main">
     <aside>
       <div class="panel">
         <p class="label">Where they are</p>
         <svg class="map" id="map" viewBox="0 0 340 260" role="img" aria-label="Approximate map of Athens neighbourhoods with saved places"></svg>
       </div>
-      <input type="search" id="q" placeholder="Search name, dish, street…" aria-label="Search places">
       <div><p class="label">Show</p><div class="chips" id="seen"></div></div>
       <div><p class="label">Type</p><div class="chips" id="cats"></div></div>
       <div><p class="label">Neighbourhood</p><div class="chips" id="areas"></div></div>
@@ -291,6 +300,7 @@ let places=[], mode=null, user=null, db=null, unsub=null, lists=[], listId=null,
 const st={q:"",cat:null,area:null,seen:"all"};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const norm=t=>String(t??"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/ς/g,"σ");
 const safeUrl=u=>/^https?:\/\//i.test(u||"")?u:"";
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const toast=m=>{const t=document.createElement("div");t.className="toast";t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),2200)};
@@ -425,13 +435,13 @@ function render(){
   const areas=[...new Set(R.map(p=>p.area).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
   if(st.cat&&!cats.includes(st.cat))st.cat=null; if(st.area&&!areas.includes(st.area))st.area=null;
   chips($("#cats"),"cat",[null,...cats]); chips($("#areas"),"area",[null,...areas]);
-  chips($("#seen"),"seen",["all","todo","been","noloc"],{all:"All",todo:"Not tried",been:"Been",noloc:`No address (${R.filter(p=>!p.addr).length})`});
+  chips($("#seen"),"seen",["all","todo","been","noloc","nomaps"],{all:"All",todo:"Not tried",been:"Been",noloc:`No address (${R.filter(p=>!p.addr).length})`,nomaps:`No Maps link (${R.filter(p=>!safeUrl(p.maps)).length})`});
   $("#catList").innerHTML=[...new Set([...CATS,...cats])].map(c=>`<option value="${esc(c)}">`).join("");
   $("#areaList").innerHTML=[...new Set([...Object.keys(AREAS),...areas])].sort().map(c=>`<option value="${esc(c)}">`).join("");
   drawMap();
-  const q=st.q.toLowerCase();
-  const rows=R.filter(p=>(!st.cat||p.cat===st.cat)&&(!st.area||p.area===st.area)&&(st.seen==="all"||(st.seen==="noloc"?!p.addr:(st.seen==="been")===!!p.been))&&
-    (!q||[p.n,p.l,p.addr,p.dish,p.note,p.area,p.cat].join(" ").toLowerCase().includes(q)))
+  const q=norm(st.q.trim());
+  const rows=R.filter(p=>(!st.cat||p.cat===st.cat)&&(!st.area||p.area===st.area)&&(st.seen==="all"||(st.seen==="noloc"?!p.addr:st.seen==="nomaps"?!safeUrl(p.maps):(st.seen==="been")===!!p.been))&&
+    (!q||q.split(/\s+/).every(w=>norm([p.n,p.l,p.addr,p.dish,p.note,p.area,p.cat,p.url].join(" ")).includes(w))))
     .sort((a,b)=>(a.lead-b.lead)||(b.created||0)-(a.created||0));
   $("#list").innerHTML=rows.length?rows.map(p=>{const u=safeUrl(p.url);
     const noloc=!p.addr;
@@ -442,9 +452,12 @@ function render(){
         :`<div class="addr"><b>${esc(p.area||"Area unknown")}</b> · ${esc(p.addr)}</div>`}
       ${p.dish?`<div class="dish">${esc(p.dish)}</div>`:""}
       ${p.note?`<div class="gr">${esc(p.note)}</div>`:""}
-      <div class="foot"><a href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Map ↗</a>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(srcLabel(u))} ↗</a>`:""}
+      <div class="foot">${safeUrl(p.maps)?`<a href="${esc(p.maps)}" target="_blank" rel="noopener">Map ↗</a>`:`<a href="${esc(mapsUrl(p))}" target="_blank" rel="noopener" title="No Google Maps link saved yet. This searches Maps by name.">Search Maps ↗</a><span class="nomaps" title="Add a Google Maps link with Edit">No Maps link</span>`}${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(srcLabel(u))} ↗</a>`:""}
       <span class="sp"><button class="ghost" data-edit="${esc(p.id)}">Edit</button><button class="ghost" data-been="${esc(p.id)}" aria-pressed="${!!p.been}">${p.been?"Been ✓":"Been?"}</button></span></div></article>`}).join("")
     :`<p class="empty">${R.length?"No places match. Clear a filter or the search.":"No places yet. Tap “+ Add place” to save your first one."}</p>`;
+  const filtered=st.q||st.cat||st.area||st.seen!=="all";
+  $("#sres").textContent=filtered?`${rows.length} of ${R.length} places`:`${R.length} places`;
+  $("#clearAll").hidden=!filtered;
   const inbox=places.filter(p=>p.inbox).sort((a,b)=>(a.created||0)-(b.created||0));
   $("#inbox").innerHTML=inbox.length?inbox.map(p=>{const u=safeUrl(p.url);const tag=/instagram/.test(u)?"IG":/facebook|fb\./.test(u)?"FB":/tiktok/.test(u)?"TT":"Link";
     return `<div class="it"><span class="src">${tag}</span><a class="id" href="${esc(u)}" target="_blank" rel="noopener" title="${esc(u)}">${esc(u.replace(/^https?:\/\/(www\.)?/,"").replace(/\/?(\?.*)?$/,""))}</a>
@@ -519,6 +532,7 @@ $("#delWrap").addEventListener("click",e=>{
 /* ---------- Events ---------- */
 $("#addBtn").onclick=()=>openDlg();
 $("#q").oninput=e=>{st.q=e.target.value;render()};
+$("#clearAll").onclick=()=>{st.q="";st.cat=null;st.area=null;st.seen="all";$("#q").value="";render()};
 $("#list").onclick=e=>{
   const b=e.target.closest("button");if(!b)return;
   const p=places.find(x=>x.id===(b.dataset.been||b.dataset.edit));if(!p)return;
