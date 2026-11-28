@@ -104,6 +104,8 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
 .check input{width:auto}
 .actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
 .actions .left{margin-right:auto}
+.ai{display:grid;gap:6px;background:var(--accent-soft);border-radius:10px;padding:12px}
+.ai .gr.err{color:var(--danger)}
 .banner{background:var(--pin-soft);color:var(--ink);border:1px solid var(--pin);border-radius:8px;padding:10px 14px;font-size:14px}
 .mem{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px;min-width:0}
 .mem span:first-child{overflow-wrap:anywhere}
@@ -171,6 +173,14 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
 <dialog id="dlg">
   <form id="pf" method="dialog">
     <h2 id="dlgTitle">Add place</h2>
+    <div class="ai">
+      <label class="f" for="ai_url"><span>✨ Fill from a link with AI</span></label>
+      <div class="addlink" style="margin:0">
+        <input id="ai_url" type="url" placeholder="Paste a reel, post, article or Maps link">
+        <button class="btn primary" type="button" id="aiBtn">Fill</button>
+      </div>
+      <p class="gr" id="aiMsg" style="margin:0">Reads the link, searches the web, and fills in the form below for you to check.</p>
+    </div>
     <div class="row">
       <label class="f"><span>Name *</span><input id="f_n" required></label>
       <label class="f"><span>Other spelling / handle</span><input id="f_l" placeholder="e.g. Latin name or @handle"></label>
@@ -454,8 +464,35 @@ function openDlg(p,inboxItem){
   if(inboxItem)$("#f_url").value=inboxItem.url;
   $("#f_lead").checked=!!(p&&p.lead); $("#f_been").checked=!!(p&&p.been);
   $("#delWrap").innerHTML=p?`<button class="btn danger" type="button" id="delBtn">Delete</button>`:"";
-  $("#dlg").showModal(); $("#f_n").focus();
+  $("#ai_url").value=inboxItem?inboxItem.url:(p?"":"");
+  aiMsg("Reads the link, searches the web, and fills in the form below for you to check.");
+  $("#dlg").showModal();
+  // Identifying a saved link: start the AI lookup straight away.
+  if(inboxItem&&mode==="cloud")aiFill(); else (p?$("#f_n"):$("#ai_url")).focus();
 }
+
+/* ---------- AI fill ---------- */
+function aiMsg(t,err){const m=$("#aiMsg");m.textContent=t;m.classList.toggle("err",!!err)}
+async function aiFill(){
+  const url=$("#ai_url").value.trim();
+  if(!safeUrl(url))return aiMsg("Paste a full link starting with https://",true);
+  if(mode!=="cloud"||!user)return aiMsg("Sign in with Google to use AI fill.",true);
+  const btn=$("#aiBtn");btn.disabled=true;btn.textContent="Looking up…";
+  aiMsg("Reading the link and searching the web. This usually takes 10–40 seconds.");
+  try{
+    const r=await fetch("/api/lookup",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+await user.getIdToken()},body:JSON.stringify({url})});
+    const data=await r.json().catch(()=>({error:"The server sent an unexpected reply ("+r.status+")."}));
+    if(!r.ok||!data.place)throw new Error(data.error||"Lookup failed ("+r.status+").");
+    const p=data.place;
+    ["n","l","cat","area","addr","dish","note","maps"].forEach(k=>{if(p[k])$("#f_"+k).value=p[k]});
+    if(!$("#f_url").value)$("#f_url").value=url;
+    $("#f_lead").checked=!!p.lead||!p.addr;
+    aiMsg(p.lead||!p.addr?"Filled in. Some details couldn't be confirmed, so it's marked “to confirm”. Check and Save.":"Filled in. Check the details and tap Save.");
+  }catch(e){aiMsg(e.message,true)}
+  btn.disabled=false;btn.textContent="Fill";
+}
+$("#aiBtn").onclick=aiFill;
+$("#ai_url").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();aiFill()}};
 $("#pf").addEventListener("submit",e=>{
   e.preventDefault();
   const p=editing?{...editing}:{id:uid(),created:Date.now(),inbox:false};

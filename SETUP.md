@@ -36,6 +36,14 @@ Firebase console → splitmate-41165 → Firestore → **Rules**. Add this block
     }
 ```
 
+## AI fill (optional)
+The **✨ Fill from a link** box in the Add form calls `api/lookup.js` (a Vercel function), which
+reads the link and uses Claude (claude-opus-5-5) with web search to fill in the place.
+In Vercel → Project → Settings → **Environment Variables** add:
+- `ANTHROPIC_API_KEY`: a key from https://console.anthropic.com (billed per use)
+- `ALLOWED_EMAILS` (recommended): comma-separated Google emails allowed to use it, e.g. `me@gmail.com,friend@gmail.com`
+Then redeploy. Only signed-in users can call it.
+
 ## Sharing
 Tap **Share list**, add someone's Google email. When they sign in with that email they open
 the same list and can add, edit and tick places. If someone is on more than one list, a
