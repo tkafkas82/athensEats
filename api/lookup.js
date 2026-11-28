@@ -1,39 +1,29 @@
 // POST /api/lookup  { url }  ->  { place: {n,l,cat,area,addr,dish,note,maps,lead}, source }
-// Reads the link (Instagram caption, Facebook preview, article, Maps pin), then asks Claude,
-// with web search, to identify the food place and fill in the details.
-import Anthropic from "@anthropic-ai/sdk";
+// Reads the link (Instagram caption, Facebook preview, article, Maps pin), then asks Gemini
+// (free tier, no web search) to pull out the food place details.
 
 const FIREBASE_API_KEY = process.env.FIREBASE_API_KEY || "AIzaSyAixEeEWpqUQvDitqRD_jQp9UhSn0rGJuI";
+const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 const ALLOWED = (process.env.ALLOWED_EMAILS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
 
 const CATS = ["Meze & taverna", "Grill & meat", "Burgers", "Seafood", "Asian", "Middle Eastern", "European", "Soup & takeaway", "Brunch & café", "Sweets"];
 const AREAS = ["Ambelokipi", "Kypseli", "Pedion Areos", "Exarchia", "Syntagma", "Centre", "Psyrri", "Monastiraki", "Plaka", "Kolonaki", "Pangrati", "Koukaki", "Petralona", "Thiseio", "Gazi", "Metaxourgeio", "Neos Kosmos", "Ilisia", "Goudi", "Zografou", "Kaisariani", "Vyronas", "Polygono", "Gyzi", "Patisia", "Nea Smyrni", "Dafni", "Agios Dimitrios", "Kallithea", "Piraeus", "Rentis", "Peristeri", "Nea Ionia", "Marousi", "Halandri", "Holargos", "Agia Paraskevi", "Kifisia", "Palaio Faliro", "Glyfada", "Ilioupoli"];
 
-const SAVE_TOOL = {
-  name: "save_place",
-  description: "Save the identified food place. Call this exactly once, when you are done researching.",
-  strict: true,
-  input_schema: {
-    type: "object",
-    properties: {
-      n: { type: "string", description: "Place name as the venue writes it (Greek if it uses Greek)" },
-      l: { type: "string", description: "Latin transliteration and/or @instagram handle; empty if none" },
-      cat: { type: "string", description: "One of: " + CATS.join(", ") + ". Use another short label only if none fits." },
-      area: { type: "string", description: "Neighbourhood in English. Prefer one of: " + AREAS.join(", ") + ". Empty if unknown." },
-      addr: { type: "string", description: "Street and number in Greek as on Google Maps, plus ' · ' and phone if found; empty if unknown" },
-      dish: { type: "string", description: "What to order, short, from the post or reviews; empty if unknown" },
-      note: { type: "string", description: "One or two short English sentences: what kind of place, price feel, anything notable" },
-      maps: { type: "string", description: "A Google Maps URL for the place if you found one, else empty" },
-      lead: { type: "boolean", description: "true if the name or address is uncertain and the user should confirm it" },
-    },
-    required: ["n", "l", "cat", "area", "addr", "dish", "note", "maps", "lead"],
-    additionalProperties: false,
-  },
-};
+const FIELDS = `{
+  "n": "place name as the venue writes it (Greek if it uses Greek)",
+  "l": "Latin transliteration and/or @instagram handle, or empty",
+  "cat": "one of: ${CATS.join(", ")} (another short label only if none fits)",
+  "area": "neighbourhood in English, preferably one of: ${AREAS.join(", ")}; empty if not stated",
+  "addr": "street and number exactly as given in the text, plus ' · ' and phone if given; empty if not stated",
+  "dish": "what to order, short; empty if unknown",
+  "note": "one or two short English sentences: what kind of place, price feel, anything notable",
+  "lead": true if the name or address is missing or uncertain, else false
+}`;
 
-const SYSTEM = `You help someone keep a list of food places in Athens, Greece. They paste a link (usually an Instagram or Facebook reel from a Greek food account, sometimes an article or a Google Maps link). You get whatever text could be read from the link.
-Identify the ONE restaurant/bar/shop the link is about. Use web search to confirm the name and find the street address, neighbourhood and type of food (Google Maps, efood, Wolt, vrisko.gr, athinorama.gr, the venue's own pages). If the link text is empty or unreadable, search for the URL or any handle in it.
-Never invent an address: leave it empty and set lead=true if you could not confirm it. Then call save_place once.`;
+const PROMPT = `You help someone keep a list of food places in Athens, Greece. They pasted a link (usually an Instagram or Facebook reel from a Greek food account, sometimes an article or a Google Maps link). Below is the text that could be read from it.
+Identify the ONE restaurant/bar/shop it is about. The 📍 line in captions usually names the place and area. Use only what the text says plus well-known facts about Athens neighbourhoods. Never invent a street address: leave addr empty and set lead to true if it isn't in the text.
+Reply with only a JSON object, no other text, with these fields:
+${FIELDS}`;
 
 async function verifyUser(req) {
   const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
@@ -95,37 +85,37 @@ export default async function handler(req, res) {
   if (ALLOWED.length && !ALLOWED.includes(email)) return res.status(403).json({ error: "This account isn't allowed to use AI fill." });
   const url = String(req.body?.url || "").trim();
   if (!/^https?:\/\//i.test(url)) return res.status(400).json({ error: "Send a full link starting with https://" });
-  if (!process.env.ANTHROPIC_API_KEY) return res.status(500).json({ error: "AI fill isn't set up: add ANTHROPIC_API_KEY in Vercel." });
+  if (!process.env.GEMINI_API_KEY) return res.status(500).json({ error: "AI fill isn't set up: add GEMINI_API_KEY in Vercel." });
 
   const source = await readLink(url);
-  const client = new Anthropic();
-  const messages = [{ role: "user", content: `Link: ${url}\n\nWhat could be read from it:\n${source || "(nothing readable)"}` }];
+  if (!source.trim()) return res.status(422).json({ error: "Couldn't read anything from that link. Fill it in by hand." });
 
   try {
-    for (let turn = 0; turn < 6; turn++) {
-      const msg = await client.beta.messages.create({
-        model: "claude-opus-5-5",
-        max_tokens: 16000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        output_config: { effort: "low" },
-        system: SYSTEM,
-        tools: [{ type: "web_search_20260209", name: "web_search", max_uses: 5, user_location: { type: "approximate", city: "Athens", country: "GR" } }, SAVE_TOOL],
-        tool_choice: { type: "auto" },
-        messages,
-      });
-      if (msg.stop_reason === "refusal") return res.status(422).json({ error: "The AI declined this link. Fill it in by hand." });
-      const call = msg.content.find(b => b.type === "tool_use" && b.name === "save_place");
-      if (call) return res.status(200).json({ place: call.input, source });
-      messages.push({ role: "assistant", content: msg.content });
-      // pause_turn: the server resumes the search on its own; otherwise ask for the save_place call.
-      if (msg.stop_reason !== "pause_turn") messages.push({ role: "user", content: "Call save_place now with what you found." });
-    }
-    return res.status(504).json({ error: "The lookup didn't finish. Try again or fill it in by hand." });
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY, "Api-Revision": "2026-05-20" },
+      body: JSON.stringify({ model: MODEL, input: `${PROMPT}
+
+Link: ${url}
+
+Text from the link:
+${source}` }),
+      signal: AbortSignal.timeout(60000),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 429) return res.status(429).json({ error: "Gemini's free limit was reached. Try again later." });
+    if (!r.ok) return res.status(502).json({ error: `Gemini error (${r.status}): ${data.error?.message || "no details"}` });
+    const text = data.output_text
+      || (data.steps || []).filter(s => s.type === "model_output").flatMap(s => s.content || []).filter(c => c.type === "text").map(c => c.text).join("")
+      || (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+    const json = text.match(/\{[\s\S]*\}/);
+    if (!json) return res.status(502).json({ error: "Gemini didn't return place details. Fill it in by hand." });
+    const p = JSON.parse(json[0]);
+    const place = { n: "", l: "", cat: "", area: "", addr: "", dish: "", note: "", maps: "", lead: true };
+    for (const k of Object.keys(place)) if (p[k] !== undefined && p[k] !== null) place[k] = k === "lead" ? !!p[k] : String(p[k]).trim();
+    if (!place.n) return res.status(422).json({ error: "Couldn't tell which place this is from the link. Fill it in by hand." });
+    return res.status(200).json({ place, source });
   } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError) return res.status(500).json({ error: "The Anthropic API key in Vercel is invalid." });
-    if (err instanceof Anthropic.RateLimitError) return res.status(429).json({ error: "Too many lookups right now. Try again in a minute." });
-    if (err instanceof Anthropic.APIError) return res.status(502).json({ error: `AI service error (${err.status}): ${err.message}` });
     return res.status(500).json({ error: "Lookup failed: " + err.message });
   }
 }

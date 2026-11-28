@@ -36,12 +36,14 @@ Firebase console → splitmate-41165 → Firestore → **Rules**. Add this block
     }
 ```
 
-## AI fill (optional)
-The **✨ Fill from a link** box in the Add form calls `api/lookup.js` (a Vercel function), which
-reads the link and uses Claude (claude-opus-5-5) with web search to fill in the place.
+## AI fill (optional, free)
+The **✨ Fill from a link** box in the Add form calls `api/lookup.js` (a Vercel function). It reads the
+link (Instagram caption via the public embed page, Facebook preview, article text) and asks Google
+Gemini (free tier, no web search) to pull out the name, area, type, dish and address if given.
 In Vercel → Project → Settings → **Environment Variables** add:
-- `ANTHROPIC_API_KEY`: a key from https://console.anthropic.com (billed per use)
-- `ALLOWED_EMAILS` (recommended): comma-separated Google emails allowed to use it, e.g. `me@gmail.com,friend@gmail.com`
+- `GEMINI_API_KEY`: free key from https://aistudio.google.com → Get API key
+- `ALLOWED_EMAILS` (recommended): comma-separated Google emails allowed to use it
+- `GEMINI_MODEL` (optional): defaults to `gemini-3.8-flash`
 Then redeploy. Only signed-in users can call it.
 
 ## Sharing

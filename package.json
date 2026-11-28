@@ -1,8 +1,5 @@
 {
   "name": "athens-eats",
   "private": true,
-  "type": "module",
-  "dependencies": {
-    "@anthropic-ai/sdk": "1.8.0"
-  }
+  "type": "module"
 }

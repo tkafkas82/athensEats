@@ -179,7 +179,7 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
         <input id="ai_url" type="url" placeholder="Paste a reel, post, article or Maps link">
         <button class="btn primary" type="button" id="aiBtn">Fill</button>
       </div>
-      <p class="gr" id="aiMsg" style="margin:0">Reads the link, searches the web, and fills in the form below for you to check.</p>
+      <p class="gr" id="aiMsg" style="margin:0">Reads the reel caption or page and fills in the form below for you to check.</p>
     </div>
     <div class="row">
       <label class="f"><span>Name *</span><input id="f_n" required></label>
@@ -465,7 +465,7 @@ function openDlg(p,inboxItem){
   $("#f_lead").checked=!!(p&&p.lead); $("#f_been").checked=!!(p&&p.been);
   $("#delWrap").innerHTML=p?`<button class="btn danger" type="button" id="delBtn">Delete</button>`:"";
   $("#ai_url").value=inboxItem?inboxItem.url:(p?"":"");
-  aiMsg("Reads the link, searches the web, and fills in the form below for you to check.");
+  aiMsg("Reads the reel caption or page and fills in the form below for you to check.");
   $("#dlg").showModal();
   // Identifying a saved link: start the AI lookup straight away.
   if(inboxItem&&mode==="cloud")aiFill(); else (p?$("#f_n"):$("#ai_url")).focus();
@@ -478,7 +478,7 @@ async function aiFill(){
   if(!safeUrl(url))return aiMsg("Paste a full link starting with https://",true);
   if(mode!=="cloud"||!user)return aiMsg("Sign in with Google to use AI fill.",true);
   const btn=$("#aiBtn");btn.disabled=true;btn.textContent="Looking up…";
-  aiMsg("Reading the link and searching the web. This usually takes 10–40 seconds.");
+  aiMsg("Reading the link. This usually takes a few seconds.");
   try{
     const r=await fetch("/api/lookup",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+await user.getIdToken()},body:JSON.stringify({url})});
     const data=await r.json().catch(()=>({error:"The server sent an unexpected reply ("+r.status+")."}));
