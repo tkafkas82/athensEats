@@ -119,6 +119,27 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
 .mem{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px;min-width:0}
 .mem span:first-child{overflow-wrap:anywhere}
 #listSel{width:auto;font-size:13px;padding:4px 8px}
+/* Detail view (deep-linkable per place) */
+dialog#detail{width:min(720px,calc(100vw - 32px))}
+.detail{padding:20px;display:grid;gap:14px;overflow:auto;max-height:calc(100dvh - 32px)}
+.detail .top{display:flex;justify-content:space-between;gap:10px;align-items:start}
+.detail h2{font:800 1.7rem/1.1 var(--display);margin:0;overflow-wrap:anywhere}
+.detail .l{color:var(--muted);font-size:14px;margin-top:2px}
+.dgrid{display:grid;gap:10px 20px;grid-template-columns:1fr}
+@media (min-width:560px){.dgrid{grid-template-columns:1fr 1fr}}
+.drow{display:grid;gap:2px;min-width:0}
+.drow span{font:600 11px var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.drow b{font:500 15px var(--body);overflow-wrap:anywhere}
+.drow b a{color:var(--accent);text-decoration:none;font-weight:500}
+.drow b a:hover{text-decoration:underline}
+.drow .full{grid-column:1/-1}
+.photos{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
+.photos a{display:block;aspect-ratio:4/3;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:var(--accent-soft)}
+.photos img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .2s}
+.photos a:hover img{transform:scale(1.05)}
+.photos .ph{font:500 12px var(--mono);color:var(--muted);display:flex;align-items:center;justify-content:center}
+.detail .foot{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:10px;border-top:1px dashed var(--line)}
+.detail .foot .sp{margin-left:auto;display:flex;gap:6px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 20px);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:14px;z-index:20}
 .gate{max-width:440px;margin:10vh auto;display:grid;gap:14px;text-align:left}
 .gate h1{font:800 2.6rem/1 var(--display);margin:0}
@@ -232,6 +253,9 @@ dialog h2{font:700 1.4rem var(--display);margin:0}
     </div>
     <div class="actions"><button class="btn" type="button" id="shareClose">Done</button></div>
   </form>
+</dialog>
+<dialog id="detail">
+  <div class="detail" id="detailBody"></div>
 </dialog>
 <datalist id="catList"></datalist>
 <datalist id="areaList"></datalist>
@@ -445,14 +469,14 @@ function render(){
     .sort((a,b)=>(a.lead-b.lead)||(b.created||0)-(a.created||0));
   $("#list").innerHTML=rows.length?rows.map(p=>{const u=safeUrl(p.url);
     const noloc=!p.addr;
-    return `<article class="card${p.been?" done":""}${noloc?" noloc":""}">
+    return `<article class="card${p.been?" done":""}${noloc?" noloc":""}" data-view="${esc(p.id)}" tabindex="0" role="button" aria-label="Open details for ${esc(p.n)}">
       <div class="top"><div><h3>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(p.n)}</a>`:esc(p.n)}</h3>${p.l?`<div class="gr">${esc(p.l)}</div>`:""}</div>
       <span class="tag${p.lead?" lead":""}">${p.lead?"To confirm":esc(p.cat||"Other")}</span></div>
       ${noloc?`<div class="noloc-bar"><b>📍 No address yet</b>${p.area?`<span>${esc(p.area)}</span>`:`<span>Area unknown</span>`}<a href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Find on Maps ↗</a><button type="button" data-edit="${esc(p.id)}">Add address</button></div>`
         :`<div class="addr"><b>${esc(p.area||"Area unknown")}</b> · ${esc(p.addr)}</div>`}
       ${p.dish?`<div class="dish">${esc(p.dish)}</div>`:""}
       ${p.note?`<div class="gr">${esc(p.note)}</div>`:""}
-      <div class="foot">${safeUrl(p.maps)?`<a href="${esc(p.maps)}" target="_blank" rel="noopener">Map ↗</a>`:`<a href="${esc(mapsUrl(p))}" target="_blank" rel="noopener" title="No Google Maps link saved yet. This searches Maps by name.">Search Maps ↗</a><span class="nomaps" title="Add a Google Maps link with Edit">No Maps link</span>`}${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(srcLabel(u))} ↗</a>`:""}
+      <div class="foot"><a href="#place/${esc(p.id)}" data-view="${esc(p.id)}">Details</a>${safeUrl(p.maps)?`<a href="${esc(p.maps)}" target="_blank" rel="noopener">Map ↗</a>`:`<a href="${esc(mapsUrl(p))}" target="_blank" rel="noopener" title="No Google Maps link saved yet. This searches Maps by name.">Search Maps ↗</a><span class="nomaps" title="Add a Google Maps link with Edit">No Maps link</span>`}${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(srcLabel(u))} ↗</a>`:""}
       <span class="sp"><button class="ghost" data-edit="${esc(p.id)}">Edit</button><button class="ghost" data-been="${esc(p.id)}" aria-pressed="${!!p.been}">${p.been?"Been ✓":"Been?"}</button></span></div></article>`}).join("")
     :`<p class="empty">${R.length?"No places match. Clear a filter or the search.":"No places yet. Tap “+ Add place” to save your first one."}</p>`;
   const filtered=st.q||st.cat||st.area||st.seen!=="all";
@@ -472,6 +496,7 @@ function render(){
   $("#acct").innerHTML=mode==="cloud"&&user
     ?`${sw}${user.photoURL?`<img src="${esc(user.photoURL)}" alt="">`:""}<span>${esc(user.email)}</span><button class="ghost" id="signOut">Sign out</button>`
     :`<span>Saved on this device</span>${window.firebase?`<button class="ghost" id="toCloud">Sign in to sync</button>`:""}`;
+  maybeOpenFromHash();
 }
 
 /* ---------- Add / edit dialog ---------- */
@@ -529,14 +554,77 @@ $("#delWrap").addEventListener("click",e=>{
   if(b.id==="delSure"){removePlace(editing.id);$("#dlg").close();toast("Deleted")}
 });
 
+/* ---------- Detail view (deep-linkable per place) ---------- */
+let detailOpenId=null;
+const photoCache={};
+const detailIdFromHash=()=>{const m=location.hash.match(/^#place\/(.+)$/);return m?decodeURIComponent(m[1]):null};
+function photoHtml(photos,name){
+  if(!photos.length)return `<div class="ph">No photos found</div>`;
+  return photos.map(ph=>`<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(ph.url)}" alt="Photo of ${esc(name)}"></a>`).join("");
+}
+async function loadPhotos(p){
+  const box=$("#photos");if(!box)return;
+  if(photoCache[p.id]){box.innerHTML=photoHtml(photoCache[p.id],p.n);return}
+  if(!user){box.innerHTML=`<div class="ph">Sign in with Google to see photos</div>`;return}
+  const q=[p.n,p.addr,p.area,"Athens"].filter(Boolean).join(", ");
+  try{
+    const r=await fetch("/api/photos?q="+encodeURIComponent(q),{signal:AbortSignal.timeout(30000),headers:{authorization:"Bearer "+await user.getIdToken()}});
+    const data=await r.json().catch(()=>({}));
+    const photos=data.photos||[];
+    photoCache[p.id]=photos;
+    box.innerHTML=photos.length?photoHtml(photos,p.n):`<div class="ph">${data.error?"Photos unavailable":"No photos found"}</div>`;
+  }catch(e){box.innerHTML=`<div class="ph">Photos unavailable</div>`}
+}
+function renderDetail(p){
+  const u=safeUrl(p.url);
+  const rows=[["Type",p.cat],["Neighbourhood",p.area],["Address",p.addr],["What to order",p.dish],["Notes",p.note]];
+  $("#detailBody").innerHTML=`
+    <div class="top"><div><h2>${esc(p.n)}</h2>${p.l?`<div class="l">${esc(p.l)}</div>`:""}</div>
+      <button class="ghost" type="button" id="detailClose" aria-label="Close">✕</button></div>
+    <div class="dgrid">${rows.filter(r=>r[1]).map(r=>`<div class="drow"><span>${r[0]}</span><b>${esc(r[1])}</b></div>`).join("")}${p.lead?`<div class="drow full"><span>Status</span><b>Details still to confirm</b></div>`:""}</div>
+    <div><p class="label">Photos</p><div class="photos" id="photos"><div class="ph">Loading photos…</div></div></div>
+    <div class="foot">${safeUrl(p.maps)?`<a href="${esc(p.maps)}" target="_blank" rel="noopener">Open in Google Maps ↗</a>`:`<a href="${esc(mapsUrl(p))}" target="_blank" rel="noopener">Search Maps ↗</a>`}${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(srcLabel(u))} ↗</a>`:""}
+      <span class="sp"><button class="btn sm" type="button" id="detailCopy">Copy link</button><button class="btn sm" type="button" id="detailEdit">Edit</button></span></div>`;
+  $("#detailClose").onclick=()=>$("#detail").close();
+  $("#detailEdit").onclick=()=>openDlg(p);
+  $("#detailCopy").onclick=async()=>{
+    const link=location.origin+location.pathname+"#place/"+encodeURIComponent(p.id);
+    try{await navigator.clipboard.writeText(link);toast("Link copied")}catch(e){toast(link)}
+  };
+}
+function openDetail(p){
+  renderDetail(p);
+  $("#detail").showModal();
+  detailOpenId=p.id;
+  history.replaceState(null,"","#place/"+encodeURIComponent(p.id));
+  loadPhotos(p);
+}
+function maybeOpenFromHash(){
+  const id=detailIdFromHash();if(!id||id===detailOpenId)return;
+  const p=places.find(x=>x.id===id);if(p)openDetail(p);
+}
+$("#detail").addEventListener("close",()=>{
+  detailOpenId=null;
+  history.replaceState(null,"",location.pathname+location.search);
+});
+window.addEventListener("hashchange",maybeOpenFromHash);
+
 /* ---------- Events ---------- */
 $("#addBtn").onclick=()=>openDlg();
 $("#q").oninput=e=>{st.q=e.target.value;render()};
 $("#clearAll").onclick=()=>{st.q="";st.cat=null;st.area=null;st.seen="all";$("#q").value="";render()};
 $("#list").onclick=e=>{
-  const b=e.target.closest("button");if(!b)return;
-  const p=places.find(x=>x.id===(b.dataset.been||b.dataset.edit));if(!p)return;
-  if(b.dataset.been)savePlace({...p,been:!p.been}); else openDlg(p);
+  const b=e.target.closest("button");
+  if(b){const p=places.find(x=>x.id===(b.dataset.been||b.dataset.edit));if(!p)return;
+    if(b.dataset.been)savePlace({...p,been:!p.been}); else openDlg(p);return}
+  const c=e.target.closest("[data-view]");if(!c)return;
+  if(c.tagName==="A")e.preventDefault();
+  const p=places.find(x=>x.id===c.dataset.view);if(p)openDetail(p);
+};
+$("#list").onkeydown=e=>{
+  if(e.key!=="Enter"&&e.key!==" ")return;
+  const c=e.target.closest(".card[data-view]");if(!c)return;
+  e.preventDefault();const p=places.find(x=>x.id===c.dataset.view);if(p)openDetail(p);
 };
 $("#inbox").onclick=e=>{
   const b=e.target.closest("button");if(!b)return;

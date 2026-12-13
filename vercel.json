@@ -1,5 +1,6 @@
 {
   "functions": {
-    "api/lookup.js": { "maxDuration": 60 }
+    "api/lookup.js": { "maxDuration": 60 },
+    "api/photos.js": { "maxDuration": 60 }
   }
 }
