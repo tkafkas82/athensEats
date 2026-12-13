@@ -46,20 +46,11 @@ In Vercel → Project → Settings → **Environment Variables** add:
 - `GEMINI_MODEL` (optional): defaults to `gemini-3.8-flash`
 Then redeploy. Only signed-in users can call it.
 
-## Place details + photos (deep links)
-Every card is tappable: it opens a **detail view** with the place's full info and a
-grid of photos. Each place has its own shareable link, `https://athenseats.vercel.app/#place/<id>`
-— open it and the detail view pops straight up (a **Copy link** button in the view gives you the URL).
-
-Photos come from the **Google Places API (New)** via `api/photos.js`. In Vercel → Project →
-Settings → **Environment Variables** add:
-- `GOOGLE_PLACES_API_KEY`: a key with the **Places API (New)** enabled (console →
-  APIs & Services → Library → "Places API (New)"). The function searches the place and
-  streams up to 6 of its photos.
-- It reuses `ALLOWED_EMAILS` (if set) and only answers signed-in users, so the key isn't
-  burned by strangers.
-
-Without the key the app still works — the detail view just shows "Photos aren't set up".
+## Place details (deep links)
+Every card is tappable: it opens a **detail view** with the place's full info (type,
+neighbourhood, address, what to order, notes) and its Maps/source links. Each place has
+its own shareable link, `https://athenseats.vercel.app/#place/<id>` — open it and the
+detail view pops straight up (a **Copy link** button in the view gives you the URL).
 
 ## Sharing
 Tap **Share list**, add someone's Google email. When they sign in with that email they open
